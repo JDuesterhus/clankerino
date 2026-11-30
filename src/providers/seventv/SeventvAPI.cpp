@@ -23,10 +23,10 @@ namespace chatterino {
 
 void SeventvAPI::getUserByTwitchID(
     const QString &twitchID, SuccessCallback<const QJsonObject &> &&onSuccess,
-    ErrorCallback &&onError)
+    ErrorCallback &&onError, int timeoutMs)
 {
     NetworkRequest(API_URL_USER.arg(twitchID), NetworkRequestType::Get)
-        .timeout(20000)
+        .timeout(timeoutMs)
         .onSuccess(
             [callback = std::move(onSuccess)](const NetworkResult &result) {
                 auto json = result.parseJson();
@@ -40,10 +40,10 @@ void SeventvAPI::getUserByTwitchID(
 
 void SeventvAPI::getEmoteSet(const QString &emoteSet,
                              SuccessCallback<const QJsonObject &> &&onSuccess,
-                             ErrorCallback &&onError)
+                             ErrorCallback &&onError, int timeoutMs)
 {
     NetworkRequest(API_URL_EMOTE_SET.arg(emoteSet), NetworkRequestType::Get)
-        .timeout(25000)
+        .timeout(timeoutMs)
         .onSuccess(
             [callback = std::move(onSuccess)](const NetworkResult &result) {
                 auto json = result.parseJson();

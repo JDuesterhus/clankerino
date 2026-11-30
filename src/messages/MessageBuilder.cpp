@@ -14,6 +14,7 @@
 #include "controllers/highlights/HighlightResult.hpp"
 #include "controllers/ignores/IgnoreController.hpp"
 #include "controllers/ignores/IgnorePhrase.hpp"
+#include "controllers/moderation/RepeatMessageTracker.hpp"
 #include "controllers/userdata/UserDataController.hpp"
 #include "messages/AsciiArt.hpp"
 #include "messages/Emote.hpp"
@@ -497,6 +498,8 @@ struct TokenizedText {
 };
 struct TokenizedEmote {
     EmotePtr emote;
+    /// The emote text as written in the message
+    QStringView originalText;
     bool trailingSpace = true;
 };
 struct TokenizedGif {
@@ -554,6 +557,7 @@ void tokenizeWords(QStringView text,
                 variant::Overloaded{[&](const TwitchEmoteOccurrence &emote) {
                                         visitor(TokenizedEmote{
                                             .emote = emote.ptr,
+                                            .originalText = originalText,
                                             .trailingSpace = trailingSpace,
                                         });
                                     },
@@ -620,6 +624,56 @@ void tokenizeWordsWithEmoji(QStringView text,
             [&](const TokenizedGif &gif) {
                 visitor(gif);
             }});
+}
+
+/// Returns the length of `text` without the text of recognized emotes.
+///
+/// Twitch emotes are recognized from the message's `emotes` tag (so only
+/// emotes the sender can use are included). BTTV, FFZ, and 7TV emotes are
+/// resolved through the same channel/global lookups that render the message,
+/// which makes the match case-sensitive and ignores emotes the user cannot
+/// use (e.g. subscriber emotes of other channels). Emojis and Twitch GIFs
+/// are not emotes for this purpose and stay counted.
+///
+/// The emote text is cut out of the message and the result is trimmed, so the
+/// spaces that only separated removed emotes do not count either. A message
+/// that consists only of emotes therefore has length 0.
+int emoteFreeLength(TwitchChannel *twitchChannel, QStringView text,
+                    std::span<const TwitchSpecialOccurrence> specials)
+{
+    const auto *const begin = text.data();
+    std::vector<std::pair<qsizetype, qsizetype>> emoteRanges;
+
+    tokenizeWordsWithEmoji(
+        text, specials,
+        variant::Overloaded{
+            [&](const TokenizedText &tok) {
+                if (parseEmote(twitchChannel, EmoteNameView{tok.text}))
+                {
+                    emoteRanges.emplace_back(tok.text.data() - begin,
+                                             tok.text.size());
+                }
+            },
+            [&](const TokenizedEmote &tok) {
+                emoteRanges.emplace_back(tok.originalText.data() - begin,
+                                         tok.originalText.size());
+            },
+            [&](const TokenizedEmoji &) {},
+            [&](const TokenizedGif &) {},
+        });
+
+    QString remaining = text.toString();
+    // Remove from the back so the earlier offsets stay valid.
+    std::sort(emoteRanges.begin(), emoteRanges.end(),
+              [](const auto &a, const auto &b) {
+                  return a.first > b.first;
+              });
+    for (const auto &[start, length] : emoteRanges)
+    {
+        remaining.remove(start, length);
+    }
+
+    return static_cast<int>(remaining.trimmed().size());
 }
 
 }  // namespace
@@ -1937,6 +1991,57 @@ std::pair<MessagePtrMut, HighlightAlert> MessageBuilder::makeIrcMessage(
         builder->searchText = stylizedUsername + " " + builder->localizedName +
                               " " + builder->loginName + ": " + content + " " +
                               builder->searchText;
+
+        // Moderator repeat counter (ported from Chatty). It does not require
+        // the local user to currently have mod rights: the setting is what
+        // turns it on, and it never hides the line. Unique chat (R9K) is the
+        // viewer filter.
+        if (getSettings()->repeatMsgEnabled.getValue())
+        {
+            const bool senderIsMod = tags.getOrEmpty("mod") == "1" ||
+                                     tags.getOrEmpty("user-type") == "mod";
+            const auto badges = tags.getOrEmpty("badges");
+            const bool senderIsVip = badges.contains(QStringLiteral("vip/")) ||
+                                     tags.getOrEmpty("vip") == "1";
+            const bool skipRepeat =
+                (getSettings()->repeatMsgIgnoreMods.getValue() &&
+                 senderIsMod) ||
+                (getSettings()->repeatMsgIgnoreVips.getValue() && senderIsVip);
+            if (!skipRepeat)
+            {
+                RepeatMessageOptions options{
+                    .enabled = true,
+                    .minSimilarityPercent =
+                        getSettings()->repeatMsgSimilarity.getValue(),
+                    .minRepetitions =
+                        getSettings()->repeatMsgRepetitions.getValue(),
+                    .minLength = getSettings()->repeatMsgMinLength.getValue(),
+                    .windowSeconds =
+                        getSettings()->repeatMsgWindowSeconds.getValue(),
+                    .method = getSettings()->repeatMsgMethod.getValue() == 2
+                                  ? SimilarityMethod::DiceUniqueBigrams
+                                  : SimilarityMethod::DiceWithLengthGate,
+                    .ignoredChars =
+                        getSettings()->repeatMsgIgnoredChars.getValue(),
+                    .textLength =
+                        getSettings()->repeatMsgIgnoreEmotes.getValue()
+                            ? emoteFreeLength(twitchChannel, content,
+                                              twitchSpecials)
+                            : static_cast<int>(content.size()),
+                };
+                const int repeatCount = repeatMessageTracker().observe(
+                    channel->getName(), builder->loginName, content,
+                    builder->serverReceivedTime, options);
+                if (repeatCount > 0)
+                {
+                    builder->flags.set(MessageFlag::RepeatedMessage);
+                    builder->moderatorRepeatCount = repeatCount;
+                    builder.emplace<TextElement>(
+                        QStringLiteral(" (x%1)").arg(repeatCount),
+                        MessageElementFlag::Text, MessageColor::System);
+                }
+            }
+        }
 
         if (!args.isReceivedWhisper &&
             tags.getOrEmpty("msg-id") != "announcement" &&

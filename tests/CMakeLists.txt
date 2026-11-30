@@ -75,6 +75,12 @@ set(test_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/HighlightOutcome.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/ChannelHelpers.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/ColorInput.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/AutoScroll.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/RepeatMessages.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/SettingsPages.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/TimeoutPicker.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/TimeoutBanReasons.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/SeventvEmoteCache.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/Helix.cpp
     # Add your new file above this line!
 
@@ -89,6 +95,9 @@ if(CHATTERINO_SANITIZER_SUPPORT)
 endif()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE chatterino-lib)
+if(TARGET sync_vs_qrc_object)
+    add_dependencies(${PROJECT_NAME} sync_vs_qrc_object)
+endif()
 target_link_libraries(${PROJECT_NAME} PRIVATE chatterino-mocks)
 
 target_link_libraries(${PROJECT_NAME} PRIVATE gtest gmock)

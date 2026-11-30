@@ -36,6 +36,8 @@
 
 #include <QApplication>
 #include <QCompleter>
+#include <QDate>
+#include <QDateTime>
 #include <QDebug>
 #include <QKeyEvent>
 #include <QString>
@@ -281,6 +283,22 @@ TEST_F(SplitInputCompletionTest, UsernameCompletionPreservesUndoHistory)
     EXPECT_TRUE(this->input.getInputText().isEmpty());
 }
 
+TEST_F(SplitInputCompletionTest, DoubleAtUsernameCompletionIsReplyPrefix)
+{
+    getSettings()->mentionUsersWithComma = true;
+
+    // A normal first-word mention keeps the comma
+    this->input.insertText("@fors");
+    this->input.insertCompletionText("forsen");
+    ASSERT_EQ(this->input.getInputText(), "@forsen, ");
+
+    // @@name is a reply prefix: both @s stay and there is no comma
+    this->input.setInputText("");
+    this->input.insertText("@@fors");
+    this->input.insertCompletionText("forsen");
+    EXPECT_EQ(this->input.getInputText(), "@@forsen ");
+}
+
 TEST_F(SplitInputCompletionTest, EmptyPopupDoesNotBlockSendShortcut)
 {
     auto channel = std::make_shared<TwitchChannel>("forsen");
@@ -353,6 +371,40 @@ TEST_F(PopupCycleFixture, CustomSendShortcutWorksWithEmptyPopup)
     EXPECT_EQ(channel->sentMessages,
               (QStringList{"hello", "@zznothingmatches"}));
     EXPECT_TRUE(this->input.getInputText().isEmpty());
+}
+
+TEST_F(PopupCycleFixture, DoubleAtPopupOnlyListsReplyableUsers)
+{
+    auto channel = std::make_shared<TwitchChannel>("forsen");
+    channel->addRecentChatter("zznotreplyable");
+    channel->addRecentChatter("zzreplier");
+
+    auto message = std::make_shared<Message>();
+    message->id = "replyable-message";
+    message->channelName = "forsen";
+    message->loginName = "zzreplier";
+    message->displayName = "zzreplier";
+    message->userID = "1";
+    message->serverReceivedTime = QDateTime::currentDateTime();
+    message->flags.set(MessageFlag::DoNotLog);
+    channel->addMessage(message, MessageContext::Original);
+    this->setChannel(channel);
+
+    this->input.insertText("@@");
+    auto *list = this->list();
+    ASSERT_NE(list, nullptr);
+    // Only the user with a replyable message is suggested, not the recent
+    // chatter who has not written anything.
+    ASSERT_EQ(list->model()->rowCount(), 1);
+    const auto *item = dynamic_cast<const InputCompletionItem *>(
+        GenericListItem::fromVariant(list->model()->index(0, 0).data()));
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->insertionText(), "zzreplier");
+
+    // A single @ still offers every recent chatter
+    this->input.setInputText("");
+    this->input.insertText("@zz");
+    ASSERT_EQ(list->model()->rowCount(), 2);
 }
 
 TEST_F(PopupCycleFixture, UsernameSelectionCyclesWithTab)

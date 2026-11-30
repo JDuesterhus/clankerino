@@ -17,6 +17,7 @@
 #include "controllers/highlights/types/AnyHighlightForward.hpp"
 #include "controllers/ignores/IgnorePhrase.hpp"
 #include "controllers/logging/ChannelLog.hpp"
+#include "controllers/moderation/TimeoutBanReason.hpp"
 #include "controllers/moderationactions/ModerationAction.hpp"
 #include "controllers/nicknames/Nickname.hpp"
 #include "controllers/sound/ISoundController.hpp"
@@ -354,6 +355,15 @@ public:
     BoolSetting showParts = {"/behaviour/showParts", false};
     FloatSetting mouseScrollMultiplier = {"/behaviour/mouseScrollMultiplier",
                                           1.0};
+    /// Scroll to the bottom after this many seconds of inactivity while
+    /// scrolled up (0 disables it). Ported from Chatty's "autoScroll".
+    /// New messages do not restart the wait, only manual scrolling does.
+    IntSetting autoScrollInactivitySeconds = {"/behaviour/autoScrollInactivity",
+                                              0};
+    /// When true, `@user message` is sent as a normal message and only
+    /// `@@user message` starts a reply (ported from Chatty's
+    /// "mentionReplyRestricted"). When false, `@user message` replies too.
+    BoolSetting mentionReplyRestricted = {"/chat/mentionReplyRestricted", true};
     BoolSetting autoCloseUserPopup = {"/behaviour/autoCloseUserPopup", true};
     BoolSetting autoCloseThreadPopup = {"/behaviour/autoCloseThreadPopup",
                                         false};
@@ -552,6 +562,55 @@ public:
 
     /// Moderation
     QStringSetting timeoutAction = {"/moderation/timeoutAction", "Disable"};
+    /// Custom timeout picker on username right-click, ported from BetterTTV:
+    /// only when you are a moderator of the channel it replaces the regular
+    /// username right-click behavior with a picker where the position selects
+    /// ban / timeout duration / purge / delete.
+    BoolSetting moderationTimeoutPicker = {"/moderation/customTimeoutPicker",
+                                           true};
+    /// Automatically add a reason to timeouts and bans that were sent without
+    /// one. Reasons are configured on the Timeout/Ban Reasons settings page.
+    BoolSetting autoTimeoutBanReasonsEnabled = {"/moderation/reasons/enabled",
+                                                false};
+    /// Pick a random reason instead of going through the list in order.
+    BoolSetting autoTimeoutBanReasonsRandom = {"/moderation/reasons/random",
+                                               false};
+    /// Repeated chat messages (ported from Chatty's "Moderation -> Repeated
+    /// messages" section): annotate a message with " (xN)" when the same user
+    /// has (nearly) identically sent it N times recently. The messages stay
+    /// visible; this is a moderation signal, not a filter.
+    BoolSetting repeatMsgEnabled = {"/moderation/repeatMsg/enabled", false};
+    /// How similar two messages must be (percent) to count as a repetition
+    /// (Chatty's repeatMsgSim)
+    IntSetting repeatMsgSimilarity = {"/moderation/repeatMsg/similarity", 80};
+    /// How many similar messages (including the current one) are required
+    /// before the line is marked (Chatty's repeatMsgRep)
+    IntSetting repeatMsgRepetitions = {"/moderation/repeatMsg/repetitions", 2};
+    /// Messages shorter than this (raw characters) are never counted
+    /// (Chatty's repeatMsgLen)
+    IntSetting repeatMsgMinLength = {"/moderation/repeatMsg/minLength", 0};
+    /// Don't count the text of recognized emotes when checking the minimum
+    /// message length (ported extension): a message that is mostly emotes is
+    /// treated as short. Emotes are only recognized when they are written
+    /// exactly as named and the sender has access to them.
+    BoolSetting repeatMsgIgnoreEmotes = {"/moderation/repeatMsg/ignoreEmotes",
+                                         false};
+    /// Only messages newer than this many seconds are compared
+    /// (Chatty's repeatMsgTime)
+    IntSetting repeatMsgWindowSeconds = {"/moderation/repeatMsg/window", 3600};
+    /// 1 = strict (length gate and counted bigrams),
+    /// 2 = lenient (unique bigrams, Chatty's repeatMsgMethod)
+    IntSetting repeatMsgMethod = {"/moderation/repeatMsg/method", 1};
+    /// Characters removed before comparing two messages (Chatty's
+    /// repeatMsgIgnored), e.g. "!.," to treat "hi" and "hi!" as repeats
+    QStringSetting repeatMsgIgnoredChars = {
+        "/moderation/repeatMsg/ignoredChars", ""};
+    /// Skip messages sent by moderators (Chatty's !status:M)
+    BoolSetting repeatMsgIgnoreMods = {"/moderation/repeatMsg/ignoreMods",
+                                       true};
+    /// Skip messages sent by VIPs
+    BoolSetting repeatMsgIgnoreVips = {"/moderation/repeatMsg/ignoreVips",
+                                       false};
     IntSetting timeoutStackStyle = {
         "/moderation/timeoutStackStyle",
         static_cast<int>(TimeoutStackStyle::Default)};
@@ -768,6 +827,8 @@ private:
     ChatterinoSetting<std::vector<Nickname>> nicknamesSetting = {"/nicknames"};
     ChatterinoSetting<std::vector<ModerationAction>> moderationActionsSetting =
         {"/moderation/actions"};
+    ChatterinoSetting<std::vector<TimeoutBanReason>> timeoutBanReasonsSetting =
+        {"/moderation/reasons/entries"};
     ChatterinoSetting<std::vector<ChannelLog>> loggedChannelsSetting = {
         "/logging/channels"};
     SignalVector<QString> mutedChannels;
@@ -810,6 +871,7 @@ public:
     SignalVector<FilterRecordPtr> filterRecords;
     SignalVector<Nickname> nicknames;
     SignalVector<ModerationAction> moderationActions;
+    SignalVector<TimeoutBanReason> timeoutBanReasons;
     SignalVector<ChannelLog> loggedChannels;
 
     bool isBlacklistedUser(const QString &username);

@@ -29,6 +29,7 @@
 #include "providers/recentmessages/Api.hpp"
 #include "providers/seventv/eventapi/Dispatch.hpp"
 #include "providers/seventv/SeventvAPI.hpp"
+#include "providers/seventv/SeventvEmoteCache.hpp"
 #include "providers/seventv/SeventvEmotes.hpp"
 #include "providers/seventv/SeventvEventAPI.hpp"
 #include "providers/twitch/api/Helix.hpp"
@@ -466,14 +467,44 @@ void TwitchChannel::refreshSevenTVChannelEmotes(bool manualRefresh)
         return;
     }
 
-    bool cacheHit = readProviderEmotesCache(
-        this->roomId(), "seventv", [this](auto jsonDoc) {
+    bool cacheUsable = false;
+    bool cacheHit = false;
+    const auto cacheAge = providerEmotesCacheAgeSeconds(
+        this->roomId(), QStringLiteral("seventv"));
+    readProviderEmotesCache(
+        this->roomId(), QStringLiteral("seventv"),
+        [this, &cacheUsable, &cacheHit](auto jsonDoc) {
+            cacheHit = true;
             const auto json = jsonDoc.object();
-            const auto emoteSet = json["emote_set"].toObject();
-            const auto parsedEmotes = emoteSet["emotes"].toArray();
+            const auto parsed = parseSeventvUserCache(json);
+            const auto parsedEmotes =
+                json["emote_set"].toObject()["emotes"].toArray();
             auto emoteMap = seventv::detail::parseEmotes(parsedEmotes, false);
-            this->setSeventvEmotes(std::make_shared<const EmoteMap>(emoteMap));
+            if (!emoteMap.empty())
+            {
+                this->setSeventvEmotes(
+                    std::make_shared<const EmoteMap>(emoteMap));
+            }
+            if (!parsed)
+            {
+                return;
+            }
+
+            // Subscribe to live updates from the cached identity. Otherwise a
+            // skipped download would also skip hot reload until the next fetch.
+            this->updateSeventvData(parsed->userID, parsed->emoteSetID);
+            this->seventvUserTwitchConnectionIndex_ =
+                parsed->twitchConnectionIndex;
+            cacheUsable = parsed->hasEmotes;
         });
+
+    if (shouldSkipSeventvEmoteFetch(manualRefresh, cacheAge, cacheUsable))
+    {
+        qCDebug(chatterinoSeventv)
+            << "Using cached 7TV emotes for" << this->roomId()
+            << "without downloading them again";
+        return;
+    }
 
     SeventvEmotes::loadChannelEmotes(
         this->weak_from_this(), this->roomId(),
@@ -1215,6 +1246,12 @@ void TwitchChannel::addSeventvEmote(
         return;
     }
 
+    updateProviderEmotesCache(
+        this->roomId(), QStringLiteral("seventv"),
+        [emote = dispatch.emoteJson](QJsonObject &cached) {
+            return appendSeventvCachedEmote(cached, emote);
+        });
+
     this->addOrReplaceLiveUpdatesAddRemove(
         true, "7TV", dispatch.actorName, dispatch.emoteJson["name"].toString());
 }
@@ -1226,6 +1263,13 @@ void TwitchChannel::updateSeventvEmote(
     {
         return;
     }
+
+    updateProviderEmotesCache(this->roomId(), QStringLiteral("seventv"),
+                              [id = dispatch.emoteID,
+                               name = dispatch.emoteName](QJsonObject &cached) {
+                                  return renameSeventvCachedEmote(cached, id,
+                                                                  name);
+                              });
 
     auto builder =
         MessageBuilder(liveUpdatesUpdateEmoteMessage, "7TV", dispatch.actorName,
@@ -1241,6 +1285,11 @@ void TwitchChannel::removeSeventvEmote(
     {
         return;
     }
+
+    updateProviderEmotesCache(this->roomId(), QStringLiteral("seventv"),
+                              [id = dispatch.emoteID](QJsonObject &cached) {
+                                  return removeSeventvCachedEmote(cached, id);
+                              });
 
     this->addOrReplaceLiveUpdatesAddRemove(false, "7TV", dispatch.actorName,
                                            (*removed)->name.string);
@@ -1258,13 +1307,18 @@ void TwitchChannel::updateSeventvUser(
     this->updateSeventvData(this->seventvUserID_, dispatch.emoteSetID);
     SeventvEmotes::getEmoteSet(
         dispatch.emoteSetID,
-        [weak = this->weakFromThis(), dispatch](auto &&emotes,
-                                                const auto &name) {
-            postToThread([weak, dispatch, emotes, name]() {
+        [weak = this->weakFromThis(), dispatch](auto &&emotes, const auto &name,
+                                                const auto &rawSet) {
+            postToThread([weak, dispatch, emotes, name, rawSet]() {
                 if (auto shared = weak.lock())
                 {
                     shared->seventvEmotes_.set(
                         std::make_shared<EmoteMap>(emotes));
+                    updateProviderEmotesCache(
+                        shared->roomId(), QStringLiteral("seventv"),
+                        [rawSet](QJsonObject &cached) {
+                            return replaceSeventvCachedEmoteSet(cached, rawSet);
+                        });
                     auto builder =
                         MessageBuilder(liveUpdatesUpdateEmoteSetMessage, "7TV",
                                        dispatch.actorName, name);
@@ -1277,9 +1331,11 @@ void TwitchChannel::updateSeventvUser(
             postToThread([weak, reason]() {
                 if (auto shared = weak.lock())
                 {
-                    shared->seventvEmotes_.set(EMPTY_EMOTE_MAP);
+                    // Keep the emotes we already have. Clearing them makes a
+                    // slow or failed 7TV response look like the set disappeared.
                     shared->addSystemMessage(
-                        QString("Failed updating 7TV emote set (%1).")
+                        QString("Failed updating 7TV emote set (%1). Keeping "
+                                "the previously loaded emotes.")
                             .arg(reason));
                 }
             });

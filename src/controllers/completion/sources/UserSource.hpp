@@ -45,10 +45,16 @@ public:
 
 private:
     void initializeFromChannel(const Channel *channel);
+    /// Users in this channel who still have a message that can be replied to.
+    [[nodiscard]] std::vector<UserItem> replyableUsers() const;
 
+    const Channel *channel_ = nullptr;
     std::unique_ptr<UserStrategy> strategy_;
     ActionCallback callback_;
     bool prependAt_;
+    // 2 or more means the query was @@name (a reply). Those suggestions must
+    // not gain the first-word comma that a normal @mention uses.
+    int leadingAts_ = 0;
 
     std::vector<UserItem> items_{};
     std::vector<UserItem> output_{};

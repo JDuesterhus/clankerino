@@ -30,10 +30,10 @@ public:
 
     void getUserByTwitchID(const QString &twitchID,
                            SuccessCallback<const QJsonObject &> &&onSuccess,
-                           ErrorCallback &&onError);
+                           ErrorCallback &&onError, int timeoutMs = 20000);
     void getEmoteSet(const QString &emoteSet,
                      SuccessCallback<const QJsonObject &> &&onSuccess,
-                     ErrorCallback &&onError);
+                     ErrorCallback &&onError, int timeoutMs = 60000);
 
     void updatePresence(const QString &twitchChannelID,
                         const QString &seventvUserID,

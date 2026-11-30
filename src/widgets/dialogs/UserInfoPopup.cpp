@@ -885,23 +885,24 @@ void UserInfoPopup::updateLatestMessages()
     this->refreshConnection_ =
         std::make_unique<pajlada::Signals::ScopedConnection>(
             this->underlyingChannel_->messageAppended.connect(
-                [this, hasMessages](auto message, auto) {
+                [this](auto message, auto) {
                     if (!checkMessageUserName(this->userName_, message))
                     {
                         return;
                     }
 
-                    if (hasMessages)
+                    // Append the new message to the view we already have.
+                    // Rebuilding the filtered channel here would clear and
+                    // repopulate the whole view, which makes the existing
+                    // messages flicker.
+                    this->ui_.latestMessages->channel()->addMessage(
+                        message, MessageContext::Repost);
+
+                    if (!this->ui_.latestMessages->isVisible())
                     {
-                        // display message in ChannelView
-                        this->ui_.latestMessages->channel()->addMessage(
-                            message, MessageContext::Repost);
-                    }
-                    else
-                    {
-                        // The ChannelView is currently hidden, so manually refresh
-                        // and display the latest messages
-                        this->updateLatestMessages();
+                        this->ui_.latestMessages->setVisible(true);
+                        this->ui_.noMessagesLabel->setVisible(false);
+                        this->adjustSize();
                     }
                 }));
 

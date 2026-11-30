@@ -9,6 +9,7 @@
 #include "controllers/accounts/AccountController.hpp"
 #include "controllers/commands/CommandContext.hpp"
 #include "controllers/commands/common/ChannelAction.hpp"
+#include "controllers/moderation/TimeoutBanReasonProvider.hpp"
 #include "providers/twitch/api/Helix.hpp"
 #include "providers/twitch/TwitchAccount.hpp"
 #include "providers/twitch/TwitchChannel.hpp"
@@ -88,8 +89,11 @@ void banUserByID(const ChannelPtr &channel, const QString &channelID,
                  const QString &sourceUserID, const QString &targetUserID,
                  const QString &reason, const QString &displayName)
 {
+    const auto effectiveReason =
+        resolveTimeoutBanReason(reason, TimeoutBanReasonTarget::Ban);
+
     getHelix()->banUser(
-        channelID, sourceUserID, targetUserID, std::nullopt, reason,
+        channelID, sourceUserID, targetUserID, std::nullopt, effectiveReason,
         [] {
             // No response for bans, they're emitted over pubsub/IRC instead
         },
@@ -105,8 +109,11 @@ void timeoutUserByID(const ChannelPtr &channel, const QString &channelID,
                      int duration, const QString &reason,
                      const QString &displayName)
 {
+    const auto effectiveReason =
+        resolveTimeoutBanReason(reason, TimeoutBanReasonTarget::Timeout);
+
     getHelix()->banUser(
-        channelID, sourceUserID, targetUserID, duration, reason,
+        channelID, sourceUserID, targetUserID, duration, effectiveReason,
         [] {
             // No response for timeouts, they're emitted over pubsub/IRC instead
         },

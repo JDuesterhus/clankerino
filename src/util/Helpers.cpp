@@ -11,6 +11,7 @@
 
 #include <QDateTime>
 #include <QDirIterator>
+#include <QFileInfo>
 #include <QJsonObject>
 #include <QLocale>
 #include <QLoggingCategory>
@@ -20,6 +21,8 @@
 #include <QThreadPool>
 #include <QTimeZone>
 #include <QUuid>
+
+#include <mutex>
 
 namespace {
 
@@ -408,6 +411,21 @@ void removeLastQS(QString &str)
     str.removeLast();
 }
 
+namespace {
+
+std::mutex &providerCacheMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+QString providerCachePath(const QString &id, const QString &provider)
+{
+    return getApp()->getPaths().cacheFilePath(id % u'.' % provider);
+}
+
+}  // namespace
+
 void writeProviderEmotesCache(const QString &id, const QString &provider,
                               const QByteArray &bytes)
 {
@@ -419,8 +437,8 @@ void writeProviderEmotesCache(const QString &id, const QString &provider,
     }
 
     threadPool->start([bytes, id, provider]() {
-        QString cacheKey = id % "." % provider;
-        QFile responseCache(getApp()->getPaths().cacheFilePath(cacheKey));
+        std::lock_guard lock(providerCacheMutex());
+        QFile responseCache(providerCachePath(id, provider));
 
         if (responseCache.open(QIODevice::WriteOnly))
         {
@@ -434,8 +452,8 @@ void writeProviderEmotesCache(const QString &id, const QString &provider,
 bool readProviderEmotesCache(const QString &id, const QString &provider,
                              const std::function<void(QJsonDocument)> &callback)
 {
-    QString cacheKey = id % "." % provider;
-    QFile responseCache(getApp()->getPaths().cacheFilePath(cacheKey));
+    std::lock_guard lock(providerCacheMutex());
+    QFile responseCache(providerCachePath(id, provider));
 
     if (responseCache.open(QIODevice::ReadOnly))
     {
@@ -458,6 +476,58 @@ bool readProviderEmotesCache(const QString &id, const QString &provider,
 
     // If the API call fails, we need to know if loading cached emotes was successful
     return false;
+}
+
+std::optional<qint64> providerEmotesCacheAgeSeconds(const QString &id,
+                                                    const QString &provider)
+{
+    const QFileInfo info(providerCachePath(id, provider));
+    if (!info.exists())
+    {
+        return std::nullopt;
+    }
+
+    return info.lastModified().secsTo(QDateTime::currentDateTime());
+}
+
+void updateProviderEmotesCache(const QString &id, const QString &provider,
+                               std::function<bool(QJsonObject &)> mutator)
+{
+    auto *threadPool = QThreadPool::globalInstance();
+    if (threadPool == nullptr)
+    {
+        return;
+    }
+
+    threadPool->start([id, provider, mutator = std::move(mutator)]() {
+        std::lock_guard lock(providerCacheMutex());
+        QFile cacheFile(providerCachePath(id, provider));
+        if (!cacheFile.open(QIODevice::ReadOnly))
+        {
+            return;
+        }
+
+        QJsonParseError parseError;
+        auto doc = QJsonDocument::fromJson(qUncompress(cacheFile.readAll()),
+                                           &parseError);
+        cacheFile.close();
+        if (parseError.error != QJsonParseError::NoError || !doc.isObject())
+        {
+            return;
+        }
+
+        auto object = doc.object();
+        if (!mutator(object))
+        {
+            return;
+        }
+
+        if (!cacheFile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        {
+            return;
+        }
+        cacheFile.write(qCompress(QJsonDocument(object).toJson()));
+    });
 }
 
 std::pair<QStringView, QStringView> splitOnce(QStringView haystack,

@@ -93,6 +93,13 @@ namespace chatterino {
 template <std::ranges::bidirectional_range T>
 void setSimilarityFlags(const MessagePtr &message, const T &messages)
 {
+    // RepeatedMessage is the moderator repeat counter. Do not also hide that
+    // line through the viewer R9K filter.
+    if (message->flags.has(MessageFlag::RepeatedMessage))
+    {
+        return;
+    }
+
     if (getSettings()->similarityEnabled)
     {
         bool isMyself =

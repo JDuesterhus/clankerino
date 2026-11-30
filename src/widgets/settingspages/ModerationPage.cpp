@@ -6,6 +6,7 @@
 
 #include "Application.hpp"
 #include "controllers/logging/ChannelLoggingModel.hpp"
+#include "controllers/moderation/TimeoutBanReasonModel.hpp"
 #include "controllers/moderationactions/ModerationAction.hpp"
 #include "controllers/moderationactions/ModerationActionModel.hpp"
 #include "singletons/Logging.hpp"
@@ -19,6 +20,7 @@
 #include "widgets/helper/IconDelegate.hpp"
 #include "widgets/settingspages/SettingWidget.hpp"
 
+#include <QComboBox>
 #include <QFileDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -310,6 +312,173 @@ ModerationPage::ModerationPage()
         std::ignore = view->addButtonPressed.connect([] {
             getSettings()->moderationActions.append(
                 ModerationAction("/timeout {user.name} 300"));
+        });
+
+        SettingWidget::checkbox("Custom timeout picker on username right-click",
+                                getSettings()->moderationTimeoutPicker)
+            ->setTooltip(
+                "When you are a moderator of a channel, right-clicking a "
+                "username opens a picker where the position decides the "
+                "action: the closer to the top, the longer the timeout - the "
+                "very top bans, below the middle purges and the bottom "
+                "deletes the clicked message. Shift+click asks for a reason.\n"
+                "This replaces the regular username right-click behavior.\n"
+                "(Ported from the BetterTTV browser extension)")
+            ->addToLayout(modMode->layout());
+    }
+
+    auto repeated = tabs.appendTab(new QVBoxLayout, "Repeated messages");
+    {
+        auto &s = *getSettings();
+        auto note = repeated.emplace<QLabel>(
+            "Moderator tool for spotting spam, ported from Chatty. Similar "
+            "messages from the same user are marked (xN). The line stays "
+            "visible, and the count is not written into the logged text. This "
+            "runs whenever it is enabled. Unique chat (R9K), under Advanced, "
+            "hides similar lines instead.");
+        note->setWordWrap(true);
+        note->setStyleSheet("color: #bbb");
+
+        auto hint = repeated.emplace<QLabel>(
+            "To color or alert on a repeat count, add a Filter highlight under "
+            "Highlights (Add -> Filter highlight) with an expression such as "
+            "\"message.repeat_count >= 10\". The variable is also available in "
+            "the split filters.");
+        hint->setWordWrap(true);
+        hint->setStyleSheet("color: #bbb");
+
+        SettingWidget::checkbox("Detect repeated messages", s.repeatMsgEnabled)
+            ->setTooltip(
+                "Counts this user's own recent messages. It does not hide "
+                "chat. R9K will not hide a line that already has a repeat "
+                "mark.")
+            ->addToLayout(repeated->layout());
+        repeated.emplace<QLabel>("Similarity method");
+        auto *method = new QComboBox;
+        method->addItems({"Strict - length gate and counted bigrams",
+                          "Lenient - unique bigrams, repeats of the same "
+                          "letters count less"});
+        method->setCurrentIndex(s.repeatMsgMethod.getValue() == 2 ? 1 : 0);
+        QObject::connect(
+            method, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            [](int index) {
+                if (index >= 0)
+                {
+                    getSettings()->repeatMsgMethod = index == 1 ? 2 : 1;
+                }
+            });
+        repeated.append(method);
+        SettingWidget::intInput("Similarity threshold", s.repeatMsgSimilarity,
+                                {.min = 1, .max = 100, .suffix = "%"})
+            ->setTooltip(
+                "How similar a later message must be, from 1 to 100, before "
+                "it counts toward the threshold.")
+            ->addToLayout(repeated->layout());
+        SettingWidget::intInput("Repetitions threshold", s.repeatMsgRepetitions,
+                                {.min = 2, .max = 50})
+            ->setTooltip(
+                "How many similar messages from that user are required "
+                "before the line is marked (xN). The first one is 1.")
+            ->addToLayout(repeated->layout());
+        SettingWidget::intInput("Minimum message length", s.repeatMsgMinLength,
+                                {.min = 0, .max = 500})
+            ->setTooltip(
+                "Messages shorter than this are not compared. Length is the "
+                "raw message, before ignored characters are removed.")
+            ->addToLayout(repeated->layout());
+        SettingWidget::checkbox(
+            "Don't count emotes towards the minimum message length",
+            s.repeatMsgIgnoreEmotes)
+            ->setTooltip(
+                "Twitch, BetterTTV, FrankerFaceZ and 7TV emotes are left out "
+                "when the minimum message length is checked, so a message "
+                "that is mostly emotes counts as short. Emotes are only "
+                "recognized when they are written exactly as named (case "
+                "sensitive) and the sender has access to them: Twitch "
+                "emotes come from the message tags, and BTTV/FFZ/7TV emotes "
+                "from the channel and global sets. Subscriber emotes of "
+                "other channels are not recognized, so their text counts "
+                "like normal text.")
+            ->addToLayout(repeated->layout());
+        SettingWidget::intInput("Check messages this far back (seconds)",
+                                s.repeatMsgWindowSeconds,
+                                {.min = 1, .max = 86400, .suffix = "s"})
+            ->setTooltip(
+                "Only messages newer than this many seconds are compared.")
+            ->addToLayout(repeated->layout());
+        SettingWidget::lineEdit("Ignored characters", s.repeatMsgIgnoredChars,
+                                "")
+            ->setTooltip("These characters are removed before two messages are "
+                         "compared. They still appear in chat.")
+            ->addToLayout(repeated->layout());
+        SettingWidget::checkbox("Do not check moderators",
+                                s.repeatMsgIgnoreMods)
+            ->setTooltip(
+                "Skip messages sent by other moderators. Your own messages "
+                "are skipped too while you have the moderator badge. "
+                "Broadcasters are still checked.")
+            ->addToLayout(repeated->layout());
+        SettingWidget::checkbox("Do not check VIPs", s.repeatMsgIgnoreVips)
+            ->setTooltip(
+                "Skip messages from users who have the VIP badge in this "
+                "channel.")
+            ->addToLayout(repeated->layout());
+        repeated->addStretch(1);
+    }
+
+    auto reasons = tabs.appendTab(new QVBoxLayout, "Timeout/Ban Reasons");
+    {
+        auto note = reasons.emplace<QLabel>(
+            "When enabled, timeouts and bans that are sent without a reason "
+            "get one from this list. A reason you type yourself, or pick "
+            "through the timeout picker or moderation buttons, is left "
+            "untouched. Each entry can be used for timeouts, bans, or both; "
+            "empty entries and entries with neither box checked are ignored. "
+            "In-order selection follows the table from top to bottom.");
+        note->setWordWrap(true);
+        note->setStyleSheet("color: #bbb");
+
+        auto *enabled = this->createCheckBox(
+            "Use automatic reasons for timeouts and bans without a reason",
+            getSettings()->autoTimeoutBanReasonsEnabled);
+        reasons.append(enabled);
+
+        auto modeRow = reasons.emplace<QHBoxLayout>().withoutMargin();
+        modeRow->addWidget(new QLabel("Selection"));
+        auto *mode = new QComboBox;
+        mode->addItems({"In order (top to bottom)", "Random"});
+        mode->setCurrentIndex(
+            getSettings()->autoTimeoutBanReasonsRandom.getValue() ? 1 : 0);
+        QObject::connect(
+            mode, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            [](int index) {
+                if (index >= 0)
+                {
+                    getSettings()->autoTimeoutBanReasonsRandom = index == 1;
+                }
+            });
+        modeRow->addWidget(mode);
+        modeRow->addStretch(1);
+
+        auto *view =
+            reasons
+                .emplace<EditableModelView>(
+                    (new TimeoutBanReasonModel(nullptr))
+                        ->initialized(&getSettings()->timeoutBanReasons))
+                .getElement();
+        view->setTitles({"Reason", "Timeout", "Ban"});
+        auto *header = view->getTableView()->horizontalHeader();
+        header->setSectionResizeMode(TimeoutBanReasonModel::Column::Reason,
+                                     QHeaderView::Stretch);
+        header->setSectionResizeMode(TimeoutBanReasonModel::Column::Timeout,
+                                     QHeaderView::ResizeToContents);
+        header->setSectionResizeMode(TimeoutBanReasonModel::Column::Ban,
+                                     QHeaderView::ResizeToContents);
+
+        // We can safely ignore this signal connection since we own the view
+        std::ignore = view->addButtonPressed.connect([] {
+            getSettings()->timeoutBanReasons.append(
+                TimeoutBanReason{QString(), true, true});
         });
     }
 

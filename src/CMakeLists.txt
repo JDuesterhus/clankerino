@@ -271,6 +271,13 @@ set(SOURCE_FILES
         controllers/ignores/IgnorePhrase.cpp
         controllers/ignores/IgnorePhrase.hpp
 
+        controllers/moderation/RepeatMessageTracker.cpp
+        controllers/moderation/RepeatMessageTracker.hpp
+        controllers/moderation/TimeoutBanReason.hpp
+        controllers/moderation/TimeoutBanReasonModel.cpp
+        controllers/moderation/TimeoutBanReasonModel.hpp
+        controllers/moderation/TimeoutBanReasonProvider.cpp
+        controllers/moderation/TimeoutBanReasonProvider.hpp
         controllers/moderationactions/ModerationAction.cpp
         controllers/moderationactions/ModerationAction.hpp
         controllers/moderationactions/ModerationActionModel.cpp
@@ -481,6 +488,8 @@ set(SOURCE_FILES
         providers/seventv/SeventvBadges.cpp
         providers/seventv/SeventvBadges.hpp
         providers/seventv/SeventvCosmetics.hpp
+        providers/seventv/SeventvEmoteCache.cpp
+        providers/seventv/SeventvEmoteCache.hpp
         providers/seventv/SeventvEmotes.cpp
         providers/seventv/SeventvEmotes.hpp
         providers/seventv/SeventvEventAPI.cpp
@@ -653,7 +662,11 @@ set(SOURCE_FILES
         util/StreamLink.hpp
         util/TabHistory.cpp
         util/TabHistory.hpp
+        util/TextSimilarity.cpp
+        util/TextSimilarity.hpp
         util/ThreadGuard.hpp
+        util/TimeoutPicker.cpp
+        util/TimeoutPicker.hpp
         util/Twitch.cpp
         util/Twitch.hpp
         util/TypeName.hpp
@@ -849,6 +862,8 @@ set(SOURCE_FILES
         widgets/helper/SvgWidget.hpp
         widgets/helper/TableStyles.cpp
         widgets/helper/TableStyles.hpp
+        widgets/helper/TimeoutPickerPopup.cpp
+        widgets/helper/TimeoutPickerPopup.hpp
         widgets/helper/TrimRegExpValidator.cpp
         widgets/helper/TrimRegExpValidator.hpp
 
@@ -1057,6 +1072,14 @@ if (BUILD_APP)
         add_executable(${EXECUTABLE_PROJECT} main.cpp)
     endif()
 
+    # The fork ships as "clankerino.exe" on Windows (the CMake target/project
+    # names stay "chatterino" so upstream build scripts keep working). Other
+    # platforms keep upstream's binary name so their packaging scripts work.
+    if(WIN32)
+        set_target_properties(${EXECUTABLE_PROJECT} PROPERTIES OUTPUT_NAME
+                                                              "clankerino")
+    endif()
+
     if(CHATTERINO_SANITIZER_SUPPORT)
         add_sanitizers(${EXECUTABLE_PROJECT})
     endif()
@@ -1194,6 +1217,24 @@ set_target_properties(${LIBRARY_PROJECT}
     AUTOUIC ON
     )
 
+# Visual Studio links a flattened qrc object path that AUTORCC does not write.
+# Sync the real object before the executable links, or resource edits stay
+# out of the binary forever.
+if(MSVC AND CMAKE_GENERATOR MATCHES "Visual Studio")
+    add_custom_target(sync_vs_qrc_object
+        COMMAND ${CMAKE_COMMAND}
+            -DCONFIG=$<CONFIG>
+            -DBUILD_DIR=${CMAKE_BINARY_DIR}
+            -P ${CMAKE_SOURCE_DIR}/cmake/sync_vs_qrc_object.cmake
+        VERBATIM
+        COMMENT "Syncing AUTORCC object for the Visual Studio linker"
+    )
+    add_dependencies(sync_vs_qrc_object ${LIBRARY_PROJECT})
+    if(TARGET ${EXECUTABLE_PROJECT})
+        add_dependencies(${EXECUTABLE_PROJECT} sync_vs_qrc_object)
+    endif()
+endif()
+
 # The version project has definitions about the build.
 # To avoid recompilations because of changing preprocessor definitions,
 # this is its own project.
@@ -1265,7 +1306,7 @@ if (APPLE AND BUILD_APP)
     set_target_properties(${EXECUTABLE_PROJECT} PROPERTIES MACOSX_BUNDLE TRUE)
     set_target_properties(${EXECUTABLE_PROJECT}
         PROPERTIES
-        MACOSX_BUNDLE_BUNDLE_NAME "Chatterino"
+        MACOSX_BUNDLE_BUNDLE_NAME "Clankerino"
         MACOSX_BUNDLE_GUI_IDENTIFIER "com.chatterino"
         MACOSX_BUNDLE_LONG_VERSION_STRING "${PROJECT_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"

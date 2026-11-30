@@ -147,10 +147,14 @@ public:
         Atomic<std::shared_ptr<const EmoteMap>> &map,
         const seventv::eventapi::EmoteRemoveDispatch &dispatch);
 
-    /** Fetches an emote-set by its id */
+    /** Fetches an emote-set by its id.
+     *  The third success argument is the raw emote-set object, so the caller
+     *  can store it without downloading it again.
+     */
     static void getEmoteSet(
         const QString &emoteSetId,
-        std::function<void(EmoteMap &&, QString)> successCallback,
+        std::function<void(EmoteMap &&, QString, const QJsonObject &)>
+            successCallback,
         std::function<void(QString)> errorCallback);
 
     /**

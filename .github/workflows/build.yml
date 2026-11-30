@@ -285,14 +285,14 @@ jobs:
           nmake /S /NOLOGO chatterino-crash-handler
           mkdir Chatterino2/crashpad
           cp bin/crashpad/crashpad-handler.exe Chatterino2/crashpad/crashpad-handler.exe
-          7z a bin/chatterino-Qt-${{ matrix.qt-version }}.pdb.7z bin/chatterino.pdb
+          7z a bin/chatterino-Qt-${{ matrix.qt-version }}.pdb.7z bin/clankerino.pdb
 
       - name: Prepare build dir (windows)
         if: startsWith(matrix.os, 'windows')
         run: |
           cd build
-          windeployqt bin/chatterino.exe --release --no-compiler-runtime --no-translations --no-opengl-sw --force-openssl --dir Chatterino2/
-          cp bin/chatterino.exe Chatterino2/
+          windeployqt bin/clankerino.exe --release --no-compiler-runtime --no-translations --no-opengl-sw --force-openssl --dir Chatterino2/
+          cp bin/clankerino.exe Chatterino2/
           ..\.CI\deploy-crt.ps1 Chatterino2
 
       - name: Package (windows)
@@ -387,11 +387,6 @@ jobs:
       - name: Copy flatpakref
         run: |
           cp .CI/chatterino-nightly.flatpakref release-artifacts/
-        shell: bash
-
-      - name: Remove macOS artifacts
-        run: |
-          rm -f release-artifacts/*macos*.dmg
         shell: bash
 
       - name: Setup Python

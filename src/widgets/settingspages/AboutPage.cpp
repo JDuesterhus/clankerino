@@ -187,8 +187,8 @@ AboutPage::AboutPage()
             // clang-format on
         }
 
-        // Contributors
-        auto contributors = layout.emplace<QGroupBox>("People");
+        // Robots
+        auto contributors = layout.emplace<QGroupBox>("Robots");
         {
             auto l = contributors.emplace<FlowLayout>();
 
@@ -236,10 +236,15 @@ AboutPage::AboutPage()
                 QString url = contributorParts[1].trimmed();
                 QString avatarUrl = contributorParts[2].trimmed();
 
-                auto *usernameLabel =
-                    new QLabel("<a href=\"" + url + "\">" + username + "</a>");
-                usernameLabel->setOpenExternalLinks(true);
-                usernameLabel->setToolTip(url);
+                auto *usernameLabel = new QLabel(username.toHtmlEscaped());
+                if (!url.isEmpty())
+                {
+                    usernameLabel->setText("<a href=\"" + url.toHtmlEscaped() +
+                                           "\">" + username.toHtmlEscaped() +
+                                           "</a>");
+                    usernameLabel->setOpenExternalLinks(true);
+                    usernameLabel->setToolTip(url);
+                }
 
                 auto contributorBox2 = l.emplace<QVBoxLayout>();
 
@@ -293,7 +298,7 @@ void AboutPage::addLicense(QFormLayout *form, const QString &name,
                     BaseWindow::BoundsCheckOnShow,
                 },
                 parent);
-            window->setWindowTitle("Chatterino - License for " + name);
+            window->setWindowTitle("Clankerino - License for " + name);
             window->setAttribute(Qt::WA_DeleteOnClose);
             auto *layout = new QVBoxLayout();
             auto *edit = new QTextEdit;

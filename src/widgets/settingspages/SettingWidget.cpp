@@ -22,6 +22,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPixmap>
+#include <QSizePolicy>
 #include <QSvgRenderer>
 #include <Qt>
 
@@ -634,11 +635,16 @@ void SettingWidget::addToLayout(QLayout *layout)
 {
     if (this->label == this->actionWidget)
     {
+        // Checkbox rows use the checkbox itself as the label.
         layout->addWidget(this->actionWidget);
         return;
     }
 
-    assert(false && "unimplemented");
+    // Number and text rows keep their label and control together. A release
+    // build compiles out the old assert, so these rows used to be created and
+    // then never shown.
+    this->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+    layout->addWidget(this);
 }
 
 void SettingWidget::registerWidget(GeneralPageView &view)

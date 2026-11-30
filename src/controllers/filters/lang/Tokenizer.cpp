@@ -56,6 +56,7 @@ const QMap<QString, QString> VALID_IDENTIFIERS_MAP{
     {"flags.announcement", "announcement message?"},
     {"message.content", "message text"},
     {"message.length", "message length"},
+    {"message.repeat_count", "repeated message count"},
     {"reward.title", "point reward title"},
     {"reward.cost", "point reward cost"},
     {"reward.id", "point reward id"},

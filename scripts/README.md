@@ -6,4 +6,6 @@ SPDX-License-Identifier: CC0-1.0
 
 # scripts
 
-This directory contains scripts that may be useful for a contributor to run while working on Chatterino
+This directory contains scripts that may be useful for a contributor to run while working on Chatterino.
+
+`build.ps1` builds on Windows. `build.sh` builds on Linux, macOS and FreeBSD.

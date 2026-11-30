@@ -311,6 +311,14 @@ private:
     void handleMouseClick(QMouseEvent *event,
                           const MessageLayoutElement *hoveredElement,
                           MessageLayoutPtr layout);
+
+    /// (ported from BetterTTV) opens the custom timeout picker for the given
+    /// user on the given (underlying, i.e. non-proxy) channel; only used
+    /// when the channel is moderated by the user
+    void openModerationTimeoutPicker(const ChannelPtr &channel,
+                                     const QString &userLogin,
+                                     const QString &messageId);
+
     void addContextMenuItems(const MessageLayoutElement *hoveredElement,
                              MessageLayoutPtr layout, QMouseEvent *event);
     void addMessageContextMenuItems(QMenu *menu,
@@ -324,6 +332,16 @@ private:
     int getLayoutWidth() const;
     void updatePauses();
     void unpaused();
+
+    /// Handles a scrollbar value change: lays out the view and tracks whether
+    /// the movement was manual (for the inactivity auto-scroll).
+    void handleScrollValueChanged();
+    /// (Re)starts or stops the inactivity auto-scroll timer.
+    void armAutoScroll();
+    /// Whether this view is a main chat view. Inactivity auto-scroll is only
+    /// enabled there, never in usercards, reply threads, search popups, or
+    /// other helper views.
+    [[nodiscard]] bool autoScrollAllowed() const;
 
     void enableScrolling(const QPointF &scrollStart);
     void disableScrolling();
@@ -355,6 +373,14 @@ private:
 
     bool pausable_ = false;
     QTimer pauseTimer_;
+    QTimer autoScrollTimer_;
+    /// Time of the last manual scroll (while not at the bottom). Message
+    /// inserts and programmatic jumps do not update this.
+    SteadyClock::time_point lastManualScroll_{SteadyClock::now()};
+    qreal watchedScrollMaximum_ = 0;
+    qreal watchedScrollPage_ = 0;
+    bool scrollWatchReady_ = false;
+    bool autoScrollAdjusting_ = false;
     std::unordered_map<PauseReason, std::optional<SteadyClock::time_point>>
         pauses_;
     std::optional<SteadyClock::time_point> pauseEnd_;

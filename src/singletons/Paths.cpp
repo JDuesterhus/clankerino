@@ -99,12 +99,10 @@ void Paths::initRootDirectory(const Args &args, const Modes &modes)
                                      path.toStdString() + "\"");
         }
 
-// create directory Chatterino2 instead of Chatterino on windows because the
-// ladder one is takes by Chatterino 1 already
+// create directory Clankerino on windows, so the fork keeps its settings
+// separate from Chatterino and Chatterino 1
 #ifdef Q_OS_WIN
-        path.replace("chatterino", "Chatterino");
-
-        path += "2";
+        path.replace("clankerino", "Clankerino");
 #endif
         return path;
     }();

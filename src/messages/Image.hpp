@@ -127,6 +127,9 @@ private:
     bool shouldLoad_{false};
 
     mutable std::chrono::time_point<std::chrono::steady_clock> lastUsed_;
+    /// Failed CDN downloads are retried a few times. A permanently failed
+    /// image used to stay blank until the process was restarted.
+    mutable int loadAttempts_ = 0;
 
     // gui thread only
     std::unique_ptr<detail::Frames> frames_;

@@ -308,6 +308,8 @@ void assignFrames(std::weak_ptr<Image> weak, QList<Frame> parsed)
             return;
         }
         shared->frames_ = std::make_unique<detail::Frames>(std::move(parsed));
+        shared->loadAttempts_ = 0;
+        shared->empty_ = false;
 
         // Avoid too many layouts in one event-loop iteration
         //
@@ -516,6 +518,7 @@ void Image::load() const
     {
         Image *this2 = const_cast<Image *>(this);
         this2->shouldLoad_ = false;
+        this2->loadAttempts_++;
         this2->actuallyLoad();
 #ifndef DISABLE_IMAGE_EXPIRATION_POOL
         ImageExpirationPool::instance().addImagePtr(this2->shared_from_this());
@@ -671,8 +674,33 @@ void Image::actuallyLoad()
                 return false;
             }
 
-            // fourtf: is this the right thing to do?
-            shared->empty_ = true;
+            // A failed download must not stick forever: the disk cache has
+            // nothing to serve, and Image::fromUrl keeps this object alive
+            // for as long as the emote set does. Retry a few times, then give up.
+            postToThread([weak] {
+                auto image = weak.lock();
+                if (!image)
+                {
+                    return;
+                }
+                if (image->loadAttempts_ >= 3)
+                {
+                    image->empty_ = true;
+                    return;
+                }
+
+                const int delayMs = image->loadAttempts_ == 1 ? 5000 : 20000;
+                QTimer::singleShot(delayMs, [weak] {
+                    auto retry = weak.lock();
+                    if (!retry)
+                    {
+                        return;
+                    }
+                    retry->empty_ = false;
+                    retry->shouldLoad_ = true;
+                    retry->load();
+                });
+            });
 
             return true;
         })
@@ -689,6 +717,7 @@ void Image::expireFrames()
 
     this->frames_->clear();
     this->shouldLoad_ = true;  // Mark as needing load again
+    this->loadAttempts_ = 0;
 }
 
 #ifndef DISABLE_IMAGE_EXPIRATION_POOL

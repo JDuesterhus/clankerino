@@ -11,9 +11,10 @@ void ClassicUserStrategy::apply(const std::vector<UserItem> &items,
                                 const QString &query) const
 {
     QString lowerQuery = query.toLower();
-    if (lowerQuery.startsWith('@'))
+    // @name and @@name both complete a username. @@ is a reply prefix.
+    while (lowerQuery.startsWith('@'))
     {
-        lowerQuery = lowerQuery.mid(1);
+        lowerQuery.remove(0, 1);
     }
 
     for (const auto &item : items)

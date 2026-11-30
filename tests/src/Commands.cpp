@@ -7,6 +7,8 @@
 #include "controllers/commands/CommandContext.hpp"
 #include "controllers/commands/CommandController.hpp"
 #include "controllers/commands/common/ChannelAction.hpp"
+#include "controllers/moderation/TimeoutBanReason.hpp"
+#include "controllers/moderation/TimeoutBanReasonProvider.hpp"
 #include "mocks/BaseApplication.hpp"
 #include "mocks/EmoteController.hpp"
 #include "mocks/Helix.hpp"
@@ -1110,6 +1112,75 @@ TEST(Commands, E2E)
                                std::optional<std::chrono::seconds>{120}, _, _));
     getApp()->getCommands()->execCommand(
         "/pin --id existing-after --duration 120", channel, false);
+
+    // Automatic reasons are used when the command has no reason
+    auto *settings = getSettings();
+    settings->timeoutBanReasons.clear();
+    settings->timeoutBanReasons.append(
+        TimeoutBanReason{QStringLiteral("automatic reason"), true, true});
+    settings->autoTimeoutBanReasonsEnabled = true;
+    resetTimeoutBanReasonSequence();
+
+    EXPECT_CALL(mockHelix, fetchUsers(QStringList{"11148817"},
+                                      QStringList{"forsen"}, _, _))
+        .WillOnce([=](auto, auto, auto success, auto) {
+            std::vector<HelixUser> users{
+                HelixUser(pajlada),
+                HelixUser(forsen),
+            };
+            success(users);
+        });
+
+    EXPECT_CALL(mockHelix,
+                banUser(pajlada["id"].toString(), QString("117166826"),
+                        forsen["id"].toString(), std::optional<int>{},
+                        QString("automatic reason"), _, _))
+        .Times(1);
+
+    getApp()->getCommands()->execCommand("/ban forsen", channel, false);
+
+    // A reason that was provided explicitly is kept unchanged
+    EXPECT_CALL(mockHelix, fetchUsers(QStringList{"11148817"},
+                                      QStringList{"forsen"}, _, _))
+        .WillOnce([=](auto, auto, auto success, auto) {
+            std::vector<HelixUser> users{
+                HelixUser(pajlada),
+                HelixUser(forsen),
+            };
+            success(users);
+        });
+
+    EXPECT_CALL(mockHelix,
+                banUser(pajlada["id"].toString(), QString("117166826"),
+                        forsen["id"].toString(), std::optional<int>{},
+                        QString("manual reason"), _, _))
+        .Times(1);
+
+    getApp()->getCommands()->execCommand("/ban forsen manual reason", channel,
+                                         false);
+
+    // Timeouts use the same list
+    EXPECT_CALL(mockHelix, fetchUsers(QStringList{"11148817"},
+                                      QStringList{"forsen"}, _, _))
+        .WillOnce([=](auto, auto, auto success, auto) {
+            std::vector<HelixUser> users{
+                HelixUser(pajlada),
+                HelixUser(forsen),
+            };
+            success(users);
+        });
+
+    EXPECT_CALL(mockHelix,
+                banUser(pajlada["id"].toString(), QString("117166826"),
+                        forsen["id"].toString(), std::optional<int>{600},
+                        QString("automatic reason"), _, _))
+        .Times(1);
+
+    getApp()->getCommands()->execCommand("/timeout forsen", channel, false);
+
+    settings->autoTimeoutBanReasonsEnabled = false;
+    settings->timeoutBanReasons.clear();
+    resetTimeoutBanReasonSequence();
 }
 
 TEST(Commands, customCommands)

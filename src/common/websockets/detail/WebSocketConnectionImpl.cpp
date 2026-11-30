@@ -208,7 +208,7 @@ void WebSocketConnectionHelper<Derived, Inner>::doWsHandshake()
             // default UA
             if (!hasUa)
             {
-                auto ua = QStringLiteral("Chatterino/%1 (%2)")
+                auto ua = QStringLiteral("Clankerino/%1 (%2)")
                               .arg(Version::instance().version(),
                                    Version::instance().commitHash())
                               .toStdString();

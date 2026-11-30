@@ -1,62 +1,110 @@
-![chatterinoLogo](https://user-images.githubusercontent.com/41973452/272541622-52457e89-5f16-4c83-93e7-91866c25b606.png)
-Chatterino 2 [![GitHub Actions Build (Windows, Ubuntu, MacOS)](https://github.com/Chatterino/chatterino2/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/Chatterino/chatterino2/actions?query=workflow%3ABuild+branch%3Amaster) [![Build FreeBSD](https://github.com/Chatterino/chatterino2/actions/workflows/build-freebsd.yml/badge.svg)](https://github.com/Chatterino/chatterino2/actions/workflows/build-freebsd.yml) [![Chocolatey Package](https://img.shields.io/chocolatey/v/chatterino?include_prereleases)](https://chocolatey.org/packages/chatterino) [![Flatpak Package](https://img.shields.io/flathub/v/com.chatterino.chatterino)](https://flathub.org/apps/details/com.chatterino.chatterino)
-============
+# Clankerino
 
-Chatterino 2 is a chat client for [Twitch.tv](https://twitch.tv).
-The Chatterino 2 wiki can be found [here](https://wiki.chatterino.com).
-Contribution guidelines can be found [here](https://wiki.chatterino.com/Contributing%20for%20Developers).
+> ⚠️ **Disclaimer:** This is vibecoded slop and may become unmaintained at any
+> time. Use it at your own risk. For important work, use official Chatterino.
 
-## Download
+Clankerino is a personal fork of [Chatterino 2](https://github.com/Chatterino/chatterino2).
+A few behaviors come from [Chatty](https://github.com/chatty/chatty) and
+[BetterTTV](https://github.com/night/betterttv). Timeout and ban reasons, and
+the 7TV emote cache, were added here. For everything else, the
+[Chatterino wiki](https://wiki.chatterino.com/) still applies.
 
-Current releases are available at [https://chatterino.com](https://chatterino.com).
-Windows users can also install Chatterino [from Chocolatey](https://chocolatey.org/packages/chatterino).
+On Windows, settings, logs and cache are in `%APPDATA%\Clankerino`, not in
+Chatterino's folder.
 
-## Nightly build
+## Downloads
 
-You can download the latest Chatterino 2 build over [here](https://github.com/Chatterino/chatterino2/releases/tag/nightly-build)
+Each push to `master` updates the
+[nightly release](https://github.com/JDuesterhus/clankerino/releases/tag/nightly-build).
 
-You might also need to install the [VC++ Redistributables](https://aka.ms/vs/17/release/vc_redist.x64.exe) from Microsoft if you do not have it installed already.  
-If you still receive an error about `MSVCR120.dll missing`, then you should install the [VC++ 2013 Restributable](https://download.microsoft.com/download/2/E/6/2E61CFA4-993B-4DD4-91DA-3737CD5CD6E3/vcredist_x64.exe).
+- [Windows](https://github.com/JDuesterhus/clankerino/releases/download/nightly-build/chatterino-windows-x86-64-Qt-6.8.3.zip)
+- [Ubuntu 22.04](https://github.com/JDuesterhus/clankerino/releases/download/nightly-build/Chatterino-ubuntu-22.04-x86_64.deb)
+- [Ubuntu 24.04](https://github.com/JDuesterhus/clankerino/releases/download/nightly-build/Chatterino-ubuntu-24.04-x86_64.deb)
+- [Ubuntu 26.04](https://github.com/JDuesterhus/clankerino/releases/download/nightly-build/Chatterino-ubuntu-26.04-x86_64.deb)
+- [macOS](https://github.com/JDuesterhus/clankerino/releases/download/nightly-build/chatterino-macos-Qt-6.11.1.dmg)
+
+FreeBSD has no prebuilt package. `scripts/build.sh` builds it.
+
+## Added features
+
+### From Chatty
+
+**Scroll to the bottom after inactivity.** Settings → General, off by default.
+After you scroll up, chat returns to the bottom once you leave the scrollbar
+alone for that many seconds. New messages do not reset the wait. Only main
+chat, not usercards, search, or reply threads.
+
+**Require `@@` before a mention is sent as a reply.** Settings → General, on
+by default. `@user` is a normal message. `@@user` replies to that user's latest
+message. Turn it off and a leading `@user` replies as well.
+
+**Repeated messages.** Settings → Moderation, off by default. A near-duplicate
+line is marked ` (xN)`. Nothing is hidden. There is a similarity threshold, a
+minimum length, and an option to leave emotes out of that length. The count is
+available to filters and highlights as `message.repeat_count`.
+
+### From BetterTTV
+
+**Timeout picker on username right-click.** Settings → Moderation → Moderation
+buttons, on by default. As a moderator, right-click a name and pick ban,
+timeout, purge or delete by how high you click. Higher is longer. Shift-click
+asks for a reason. Anyone who is not a moderator still gets the normal menu.
+
+### Added here
+
+**Timeout and ban reasons.** Settings → Moderation, off by default. A timeout
+or ban sent without a reason gets one from a list you keep on that page. A
+reason you typed yourself is left alone. Each entry can apply to timeouts,
+bans, or both, in order or at random.
+
+**7TV emote cache.** A channel's 7TV set is kept for 24 hours, so reopening the
+same tabs does not download it again. Live adds, removes and renames still
+apply. Reload emotes always downloads.
 
 ## Building
 
-To get source code with required submodules run:
+From the repository root:
 
-```shell
-git clone --recurse-submodules https://github.com/Chatterino/chatterino2.git
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 ```
 
-or
-
-```shell
-git clone https://github.com/Chatterino/chatterino2.git
-cd chatterino2
-git submodule update --init --recursive
+```sh
+./scripts/build.sh
 ```
 
-- [Building on Windows](../master/BUILDING_ON_WINDOWS.md)
-- [Building on Windows with vcpkg](../master/BUILDING_ON_WINDOWS_WITH_VCPKG.md)
-- [Building on Linux](../master/BUILDING_ON_LINUX.md)
-- [Building on macOS](../master/BUILDING_ON_MAC.md)
-- [Building on FreeBSD](../master/BUILDING_ON_FREEBSD.md)
+The PowerShell script is Windows. The shell script covers Linux, macOS and
+FreeBSD. Dependencies are unchanged from Chatterino. See
+[Windows](BUILDING_ON_WINDOWS.md), [Linux](BUILDING_ON_LINUX.md),
+[macOS](BUILDING_ON_MAC.md) and [FreeBSD](BUILDING_ON_FREEBSD.md).
 
-## Git blame
+On Windows the program is `build/bin/clankerino.exe`. The CMake target is still
+called `chatterino`. A plain build has no Qt runtime next to it, so
+double-clicking the exe fails until you deploy that once:
 
-This project has big commits in the history which touch most files while only doing stylistic changes. To improve the output of git-blame, consider setting:
-
-```shell
-git config blame.ignoreRevsFile .git-blame-ignore-revs
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-windows.ps1
 ```
 
-This will ignore all revisions mentioned in the [`.git-blame-ignore-revs`
-file](./.git-blame-ignore-revs). GitHub does this by default.
+Run it again after switching Qt versions. `-QtDir`, `-OpenSslDir` and
+`-BuildDir` override the defaults.
 
-## Code style
+To pull Chatterino updates:
 
-The code is formatted using [clang-format](https://clang.llvm.org/docs/ClangFormat.html). Our configuration is found in the [.clang-format](.clang-format) file in the repository root directory.
+```powershell
+git remote add upstream https://github.com/Chatterino/chatterino2.git
+git fetch upstream
+git merge upstream/master
+```
 
-For more contribution guidelines, take a look at [the wiki](https://wiki.chatterino.com/Contributing%20for%20Developers/).
+## Credits
 
-## Doxygen
+The client is [Chatterino](https://github.com/Chatterino/chatterino2), by its
+contributors. Scroll-to-bottom, `@@` replies and repeated messages follow
+Chatty (tduva). The timeout picker follows BetterTTV (NightDev). Those were
+reimplemented here. Timeout and ban reasons and the 7TV cache are original
+to this fork.
 
-Doxygen is used to generate project information daily and is available [here](https://doxygen.chatterino.com).
+## License
+
+MIT, same as Chatterino. See [LICENSE](LICENSE).

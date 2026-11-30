@@ -253,6 +253,7 @@ TEST(Filters, Evaluation)
     message.usernameColor = QColor(0xff0000);
     message.messageText = "hey there :) 2038-01-19 123 456";
     message.channelName = "forsen";
+    message.moderatorRepeatCount = 3;
     message.twitchBadges = {
         TwitchBadge("moderator", ""),
         TwitchBadge("staff", ""),
@@ -318,6 +319,9 @@ TEST(Filters, Evaluation)
         {R".(message.content match {r"forsen", 3}).", QVariant("")},
         {R".(message.content match r"HEY THERE").", QVariant(false)},
         {R".(message.content match ri"HEY THERE").", QVariant(true)},
+        {R".(message.repeat_count).", QVariant(3)},
+        {R".(message.repeat_count >= 2).", QVariant(true)},
+        {R".(message.repeat_count > 3).", QVariant(false)},
     };
 
     for (const auto &[input, expected] : tests)

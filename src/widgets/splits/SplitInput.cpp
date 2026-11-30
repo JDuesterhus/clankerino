@@ -188,7 +188,7 @@ void SplitInput::handleImagePaste(const QMimeData *source)
     if (getSettings()->askOnImageUpload.getValue())
     {
         QMessageBox msgBox(this->window());
-        msgBox.setWindowTitle("Chatterino");
+        msgBox.setWindowTitle("Clankerino");
         msgBox.setText("Image upload");
         msgBox.setInformativeText(
             "You are uploading an image to a 3rd party service not in "
@@ -574,10 +574,80 @@ QString SplitInput::handleSendMessage(const std::vector<QString> &arguments)
 
     if (!c->isTwitchChannel() || this->replyTarget_ == nullptr)
     {
+        // @@name is a reply (ported from Chatty's mentionReplyRestricted).
+        // With the setting on, a single @name stays a normal message.
+        bool forceReply = false;
+        {
+            QString raw = this->ui_.textEdit->toPlainText();
+            raw.replace('\n', ' ');
+            forceReply = raw.startsWith(QStringLiteral("@@"));
+            const bool mentionReply =
+                raw.startsWith('@') && !forceReply &&
+                !getSettings()->mentionReplyRestricted.getValue();
+            if ((forceReply || mentionReply) && c->isTwitchChannel())
+            {
+                const QString body = raw.mid(forceReply ? 2 : 1).trimmed();
+                const int space = body.indexOf(' ');
+                if (space > 0)
+                {
+                    QString user = body.left(space);
+                    // "@name," is the normal first-word completion. The
+                    // comma is not part of the login.
+                    if (user.endsWith(u','))
+                    {
+                        user.chop(1);
+                    }
+                    const QString rest = body.mid(space + 1).trimmed();
+                    if (!user.isEmpty() && !rest.isEmpty())
+                    {
+                        const auto snapshot = c->getMessageSnapshot();
+                        for (auto it = snapshot.rbegin(); it != snapshot.rend();
+                             ++it)
+                        {
+                            const auto &candidate = *it;
+                            const auto replyable = candidate->isReplyable();
+                            const bool canReply =
+                                replyable == Message::ReplyStatus::Replyable ||
+                                replyable ==
+                                    Message::ReplyStatus::ReplyableWithThread;
+                            const auto sameUser = [&](const QString &name) {
+                                return !name.isEmpty() &&
+                                       name.compare(user,
+                                                    Qt::CaseInsensitive) == 0;
+                            };
+                            if (!canReply || candidate->id.isEmpty() ||
+                                (!sameUser(candidate->loginName) &&
+                                 !sameUser(candidate->displayName) &&
+                                 !sameUser(candidate->localizedName)))
+                            {
+                                continue;
+                            }
+                            if (auto *tc =
+                                    dynamic_cast<TwitchChannel *>(c.get()))
+                            {
+                                const QString sendMessage =
+                                    getApp()->getCommands()->execCommand(
+                                        rest, c, false);
+                                tc->sendReply(sendMessage, candidate->id);
+                                this->postMessageSend(raw, arguments);
+                                return "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // standard message send behavior
         QString message = this->ui_.textEdit->toPlainText();
 
         message = message.replace('\n', ' ');
+        // @@name had nobody left to reply to. Send it as a normal mention
+        // instead of posting the double @ into chat.
+        if (forceReply && message.startsWith(QStringLiteral("@@")))
+        {
+            message.remove(0, 1);
+        }
         QString sendMessage =
             getApp()->getCommands()->execCommand(message, c, false);
 
@@ -1123,9 +1193,16 @@ void SplitInput::updateCompletionPopup()
 
         if (text[i] == '@' && showUsernameCompletion)
         {
-            if (i == 0 || text[i - 1].isSpace())
+            // @@name is one mention. The inner @ is not a character in the
+            // middle of a word.
+            int start = i;
+            while (start > 0 && text[start - 1] == u'@')
             {
-                this->showCompletionPopup(text.mid(i, position - i + 1),
+                --start;
+            }
+            if (start == 0 || text[start - 1].isSpace())
+            {
+                this->showCompletionPopup(text.mid(start, position - start + 1),
                                           CompletionKind::User);
             }
             else
@@ -1199,11 +1276,27 @@ void SplitInput::insertCompletionText(const QString &input_) const
         }
         else if (text[i] == '@')
         {
+            int start = i;
+            while (start > 0 && text[start - 1] == u'@')
+            {
+                --start;
+            }
+            const int atCount = i - start + 1;
+            // A normal @mention keeps "@name," at the start of a message.
+            // @@name is a reply and must stay "@@name" with no comma.
+            const bool replyPrefix = atCount >= 2;
             const auto userMention =
-                formatUserMention(input_, edit.isFirstWord(),
+                formatUserMention(input_, edit.isFirstWord() && !replyPrefix,
                                   getSettings()->mentionUsersWithComma);
-            input = "@" + userMention + " ";
-            done = true;
+            input = QString(atCount, u'@') + userMention + QStringLiteral(" ");
+
+            auto cursor = edit.textCursor();
+            cursor.setPosition(start);
+            cursor.setPosition(position + 1, QTextCursor::KeepAnchor);
+            cursor.insertText(input);
+
+            edit.setTextCursor(cursor);
+            break;
         }
 
         if (done)

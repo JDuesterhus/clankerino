@@ -498,6 +498,31 @@ void GeneralPage::initLayout(GeneralPageView &layout)
             "yours is successfully sent in the matching channel.")
         ->addTo(layout);
 
+    SettingWidget::intInput(
+        "Scroll to the bottom after inactivity", s.autoScrollInactivitySeconds,
+        {.min = 0, .max = 600, .singleStep = 1, .suffix = "s"})
+        ->setTooltip(
+            "After you scroll up, jump back to the bottom once this many "
+            "seconds pass without you moving the scrollbar. New messages do "
+            "not restart the wait. 0 disables it. This only applies to normal "
+            "chat splits, not usercards, reply threads, or the Ctrl+F search "
+            "window.\n"
+            "(Ported from Chatty)")
+        ->addKeywords({"scroll", "bottom", "inactivity", "chatty"})
+        ->addTo(layout);
+
+    SettingWidget::checkbox(
+        "Require @@ before an input mention is sent as a reply",
+        s.mentionReplyRestricted)
+        ->setTooltip(
+            "When enabled, @name text is a normal message and @@name text "
+            "replies to that user's latest replyable message. @@ completion "
+            "only lists those users. If the reply cannot be sent, the message "
+            "goes out as @name. When disabled, @name text replies too.\n"
+            "(Ported from Chatty)")
+        ->addKeywords({"reply", "mention", "chatty"})
+        ->addTo(layout);
+
     layout.addTitle("Messages");
 
     SettingWidget::checkbox("Separate with lines", s.separateMessages)

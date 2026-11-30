@@ -8,6 +8,7 @@
 #include "common/Literals.hpp"
 #include "controllers/accounts/AccountController.hpp"
 #include "controllers/highlights/HighlightController.hpp"
+#include "controllers/highlights/types/AnyHighlight.hpp"
 #include "controllers/ignores/IgnorePhrase.hpp"
 #include "controllers/sound/NullBackend.hpp"
 #include "lib/Snapshot.hpp"
@@ -36,6 +37,7 @@
 #include "util/VectorMessageSink.hpp"
 
 #include <IrcConnection>
+#include <QColor>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -45,6 +47,7 @@
 #include <QJsonValue>
 #include <QString>
 #include <QStringBuilder>
+#include <QtCore/qtestsupport_core.h>
 
 #include <unordered_map>
 #include <vector>
@@ -668,6 +671,391 @@ INSTANTIATE_TEST_SUITE_P(
 TEST(TestIrcMessageHandlerP, Integrity)
 {
     ASSERT_FALSE(UPDATE_SNAPSHOTS);  // make sure fixtures are actually tested
+}
+
+TEST(IrcMessageHandler, RepeatedMessagesAreMarked)
+{
+    MockApplication app(QString::fromUtf8(SETTINGS_DEFAULT));
+    app.settings.repeatMsgEnabled = true;
+    app.settings.repeatMsgIgnoreMods = false;
+    app.settings.repeatMsgMinLength = 0;
+    app.settings.repeatMsgRepetitions = 2;
+
+    auto channel = std::make_shared<TwitchChannel>("clankerino-repeat-test");
+    VectorMessageSink sink(channel->sinkTraits());
+
+    const auto now = QDateTime::currentDateTime().toMSecsSinceEpoch();
+    const auto makeLine = [&](qint64 ts, const QString &id) {
+        return QStringLiteral(
+                   "@tmi-sent-ts=%1;id=%2;room-id=1;user-id=2;"
+                   "display-name=RepeatUser;badges=;flags=;user-type=;emotes= "
+                   ":repeatuser!repeatuser@repeatuser.tmi.twitch.tv "
+                   "PRIVMSG #clankerino-repeat-test :hello there")
+            .arg(ts)
+            .arg(id)
+            .toUtf8();
+    };
+
+    for (const auto &[ts, id] :
+         {std::pair{now, QStringLiteral("repeat-1")},
+          std::pair{now + 1000, QStringLiteral("repeat-2")}})
+    {
+        auto *ircMessage =
+            Communi::IrcMessage::fromData(makeLine(ts, id), nullptr);
+        ASSERT_NE(ircMessage, nullptr);
+        IrcMessageHandler::parseMessageInto(ircMessage, sink, channel.get());
+        delete ircMessage;
+    }
+
+    ASSERT_EQ(sink.messages().size(), 2);
+    const auto &first = sink.messages()[0];
+    const auto &second = sink.messages()[1];
+
+    // The first message is not a repeat
+    EXPECT_FALSE(first->flags.has(MessageFlag::RepeatedMessage));
+    EXPECT_EQ(first->moderatorRepeatCount, 0);
+
+    // The second one is marked, but the mark is not part of the logged text
+    EXPECT_TRUE(second->flags.has(MessageFlag::RepeatedMessage));
+    EXPECT_EQ(second->moderatorRepeatCount, 2);
+    EXPECT_EQ(second->messageText, QStringLiteral("hello there"));
+
+    // Detection is off by default: the same line is not marked
+    app.settings.repeatMsgEnabled = false;
+    auto *ircMessage = Communi::IrcMessage::fromData(
+        makeLine(now + 2000, QStringLiteral("repeat-3")), nullptr);
+    ASSERT_NE(ircMessage, nullptr);
+    IrcMessageHandler::parseMessageInto(ircMessage, sink, channel.get());
+    delete ircMessage;
+    ASSERT_EQ(sink.messages().size(), 3);
+    EXPECT_FALSE(sink.messages()[2]->flags.has(MessageFlag::RepeatedMessage));
+}
+
+TEST(IrcMessageHandler, RepeatedMessagesIgnoreEmotesForMinimumLength)
+{
+    MockApplication app(QString::fromUtf8(SETTINGS_DEFAULT));
+    app.settings.repeatMsgEnabled = true;
+    app.settings.repeatMsgIgnoreMods = false;
+    app.settings.repeatMsgRepetitions = 2;
+    app.settings.repeatMsgSimilarity = 80;
+    app.settings.repeatMsgWindowSeconds = 600;
+
+    const auto makeEmoteMap = [](std::initializer_list<QString> names)
+        -> std::shared_ptr<const EmoteMap> {
+        auto map = std::make_shared<EmoteMap>();
+        for (const auto &name : names)
+        {
+            auto emote = std::make_shared<Emote>();
+            emote->name = EmoteName{name};
+            map->emplace(emote->name, emote);
+        }
+        return map;
+    };
+
+    app.bttvEmotes.setEmotes(makeEmoteMap({QStringLiteral("bttvGlobal")}));
+    app.ffzEmotes.setEmotes(makeEmoteMap({QStringLiteral("ffzGlobal")}));
+    app.seventvEmotes.setGlobalEmotes(
+        makeEmoteMap({QStringLiteral("sevenGlobal")}));
+
+    VectorMessageSink sink;
+    int messageId = 0;
+
+    const auto makeChannel = [&](const QString &name) {
+        auto channel = std::make_shared<TwitchChannel>(name);
+        channel->setBttvEmotes(makeEmoteMap({QStringLiteral("bttvChan")}));
+        channel->setFfzEmotes(makeEmoteMap({QStringLiteral("ffzChan")}));
+        channel->setSeventvEmotes(makeEmoteMap({QStringLiteral("sevenChan")}));
+        return channel;
+    };
+
+    const auto send = [&](const std::shared_ptr<TwitchChannel> &channel,
+                          const QString &text, const QString &extraTags) {
+        const auto ts = QDateTime::currentDateTime().toMSecsSinceEpoch();
+        const auto line =
+            QStringLiteral("@tmi-sent-ts=%1;id=emote-repeat-%2;room-id=1;"
+                           "user-id=2;display-name=EmoteUser;badges=;"
+                           "flags=;user-type=;%3 "
+                           ":emoteuser!emoteuser@emoteuser.tmi.twitch.tv "
+                           "PRIVMSG #%4 :%5")
+                .arg(ts)
+                .arg(++messageId)
+                .arg(extraTags)
+                .arg(channel->getName(), text)
+                .toUtf8();
+        auto *ircMessage = Communi::IrcMessage::fromData(line, nullptr);
+        EXPECT_NE(ircMessage, nullptr);
+        const auto previousCount = sink.messages().size();
+        if (ircMessage != nullptr)
+        {
+            IrcMessageHandler::parseMessageInto(ircMessage, sink,
+                                                channel.get());
+            delete ircMessage;
+        }
+        EXPECT_EQ(sink.messages().size(), previousCount + 1);
+        return sink.messages().back();
+    };
+
+    const auto marked = [](const MessagePtr &message) {
+        return message->flags.has(MessageFlag::RepeatedMessage);
+    };
+
+    // This message is 74 characters long; the six emotes account for 54 of
+    // them. The non-emote part is 14 characters: the token "subNoAccess"
+    // (which looks like an emote the sender cannot use), the space between
+    // the two remaining tokens, and "xx". Spaces that only surrounded the
+    // removed emotes are trimmed.
+    const QString mixed = QStringLiteral(
+        "bttvGlobal ffzGlobal sevenGlobal bttvChan ffzChan sevenChan "
+        "subNoAccess xx");
+
+    // Without the option, the raw length (74) passes a 30 character minimum.
+    {
+        auto channel = makeChannel(QStringLiteral("clankerino-emote-raw"));
+        app.settings.repeatMsgIgnoreEmotes = false;
+        app.settings.repeatMsgMinLength = 30;
+        send(channel, mixed, QStringLiteral("emotes="));
+        EXPECT_TRUE(marked(send(channel, mixed, QStringLiteral("emotes="))));
+    }
+
+    // With the option, only 14 characters remain, so the same message is too
+    // short to be counted.
+    {
+        auto channel = makeChannel(QStringLiteral("clankerino-emote-ignore"));
+        app.settings.repeatMsgIgnoreEmotes = true;
+        app.settings.repeatMsgMinLength = 30;
+        send(channel, mixed, QStringLiteral("emotes="));
+        EXPECT_FALSE(marked(send(channel, mixed, QStringLiteral("emotes="))));
+    }
+
+    // A 13 character minimum is below the 14 remaining characters. This also
+    // proves the unusable "subNoAccess" token still counts as text (without
+    // it the emote-free text would be shorter than 13 characters).
+    {
+        auto channel = makeChannel(QStringLiteral("clankerino-emote-short"));
+        app.settings.repeatMsgIgnoreEmotes = true;
+        app.settings.repeatMsgMinLength = 13;
+        send(channel, mixed, QStringLiteral("emotes="));
+        EXPECT_TRUE(marked(send(channel, mixed, QStringLiteral("emotes="))));
+    }
+
+    // A message that only consists of emotes has length 0 after the emotes
+    // are removed, even if the spaces between them would otherwise reach the
+    // minimum on their own.
+    {
+        auto channel =
+            makeChannel(QStringLiteral("clankerino-emote-only-many"));
+        app.settings.repeatMsgIgnoreEmotes = true;
+        app.settings.repeatMsgMinLength = 20;
+
+        QStringList emoteLine;
+        for (int i = 0; i < 25; i++)
+        {
+            emoteLine.append(QStringLiteral("bttvChan"));
+        }
+        const auto text = emoteLine.join(u' ');
+
+        send(channel, text, QStringLiteral("emotes="));
+        EXPECT_FALSE(marked(send(channel, text, QStringLiteral("emotes="))));
+
+        // The same line is long enough when the option is off.
+        auto rawChannel =
+            makeChannel(QStringLiteral("clankerino-emote-only-many-raw"));
+        app.settings.repeatMsgIgnoreEmotes = false;
+        send(rawChannel, text, QStringLiteral("emotes="));
+        EXPECT_TRUE(marked(send(rawChannel, text, QStringLiteral("emotes="))));
+    }
+
+    // Every emote source is recognized on its own. Each message leaves only
+    // "xx" (2 characters) when its emote is removed, so a 6 character
+    // minimum rejects it with the option on and accepts it with the option
+    // off (the raw messages are at least 9 characters).
+    struct EmoteCase {
+        QString name;
+        QString text;
+    };
+    for (const auto &emoteCase : std::initializer_list<EmoteCase>{
+             {QStringLiteral("clankerino-emote-bttv-chan"),
+              QStringLiteral("bttvChan xx")},
+             {QStringLiteral("clankerino-emote-ffz-chan"),
+              QStringLiteral("ffzChan xx")},
+             {QStringLiteral("clankerino-emote-seven-chan"),
+              QStringLiteral("sevenChan xx")},
+             {QStringLiteral("clankerino-emote-ffz-global"),
+              QStringLiteral("ffzGlobal xx")},
+             {QStringLiteral("clankerino-emote-seven-global"),
+              QStringLiteral("sevenGlobal xx")},
+         })
+    {
+        {
+            auto channel = makeChannel(emoteCase.name);
+            app.settings.repeatMsgIgnoreEmotes = true;
+            app.settings.repeatMsgMinLength = 6;
+            send(channel, emoteCase.text, QStringLiteral("emotes="));
+            EXPECT_FALSE(marked(
+                send(channel, emoteCase.text, QStringLiteral("emotes="))))
+                << emoteCase.text.toStdString();
+        }
+        {
+            auto channel = makeChannel(emoteCase.name + QStringLiteral("-raw"));
+            app.settings.repeatMsgIgnoreEmotes = false;
+            app.settings.repeatMsgMinLength = 6;
+            send(channel, emoteCase.text, QStringLiteral("emotes="));
+            EXPECT_TRUE(marked(
+                send(channel, emoteCase.text, QStringLiteral("emotes="))))
+                << emoteCase.text.toStdString();
+        }
+    }
+
+    // Emote names are case sensitive: the wrong case is not an emote, so its
+    // text counts.
+    {
+        auto channel = makeChannel(QStringLiteral("clankerino-emote-case"));
+        app.settings.repeatMsgIgnoreEmotes = true;
+        app.settings.repeatMsgMinLength = 12;
+        send(channel, QStringLiteral("bttvglobal xx"),
+             QStringLiteral("emotes="));
+        EXPECT_TRUE(marked(send(channel, QStringLiteral("bttvglobal xx"),
+                                QStringLiteral("emotes="))));
+    }
+
+    // ... while the correctly cased emote is recognized, making the message
+    // too short for the same minimum.
+    {
+        auto channel = makeChannel(QStringLiteral("clankerino-emote-case-ok"));
+        app.settings.repeatMsgIgnoreEmotes = true;
+        app.settings.repeatMsgMinLength = 12;
+        send(channel, QStringLiteral("bttvGlobal xx"),
+             QStringLiteral("emotes="));
+        EXPECT_FALSE(marked(send(channel, QStringLiteral("bttvGlobal xx"),
+                                 QStringLiteral("emotes="))));
+    }
+
+    // Twitch emotes come from the message tags. "Kappa xx" is 8 characters;
+    // with the emote tag only "xx" (2 characters) remains.
+    {
+        auto channel = makeChannel(QStringLiteral("clankerino-emote-twitch"));
+        app.settings.repeatMsgIgnoreEmotes = true;
+        app.settings.repeatMsgMinLength = 6;
+        send(channel, QStringLiteral("Kappa xx"),
+             QStringLiteral("emotes=25:0-4"));
+        EXPECT_FALSE(marked(send(channel, QStringLiteral("Kappa xx"),
+                                 QStringLiteral("emotes=25:0-4"))));
+    }
+
+    // Multiple Twitch emotes are all removed from the length.
+    {
+        auto channel =
+            makeChannel(QStringLiteral("clankerino-emote-twitch-multi"));
+        app.settings.repeatMsgIgnoreEmotes = true;
+        app.settings.repeatMsgMinLength = 6;
+        send(channel, QStringLiteral("Kappa Kappa xx"),
+             QStringLiteral("emotes=25:0-4,6-10"));
+        EXPECT_FALSE(marked(send(channel, QStringLiteral("Kappa Kappa xx"),
+                                 QStringLiteral("emotes=25:0-4,6-10"))));
+    }
+
+    // Twitch emotes and BTTV/FFZ/7TV emotes in the same message are all
+    // removed from the length.
+    {
+        auto channel =
+            makeChannel(QStringLiteral("clankerino-emote-mixed-sources"));
+        app.settings.repeatMsgIgnoreEmotes = true;
+        app.settings.repeatMsgMinLength = 7;
+        const QString mixedSources =
+            QStringLiteral("Kappa bttvChan ffzChan sevenChan xx");
+        send(channel, mixedSources, QStringLiteral("emotes=25:0-4"));
+        EXPECT_FALSE(marked(
+            send(channel, mixedSources, QStringLiteral("emotes=25:0-4"))));
+    }
+
+    // A reply mention is stripped from the content, and the emote tag is
+    // shifted by that offset. The emote must still be removed.
+    {
+        auto channel = makeChannel(QStringLiteral("clankerino-emote-reply"));
+        app.settings.repeatMsgIgnoreEmotes = true;
+        app.settings.repeatMsgMinLength = 6;
+        const QString replyTags = QStringLiteral(
+            "emotes=25:8-12;reply-parent-display-name=Parent;"
+            "reply-parent-msg-id=parent-id;reply-parent-user-id=3;"
+            "reply-parent-user-login=parent;");
+        send(channel, QStringLiteral("@Parent Kappa xx"), replyTags);
+        EXPECT_FALSE(marked(
+            send(channel, QStringLiteral("@Parent Kappa xx"), replyTags)));
+    }
+
+    // A sender without access to that emote gets no emote tag, so the text
+    // counts (e.g. subscriber emotes of other channels).
+    {
+        auto channel = makeChannel(QStringLiteral("clankerino-emote-noaccess"));
+        app.settings.repeatMsgIgnoreEmotes = true;
+        app.settings.repeatMsgMinLength = 6;
+        send(channel, QStringLiteral("Kappa xx"), QStringLiteral("emotes="));
+        EXPECT_TRUE(marked(send(channel, QStringLiteral("Kappa xx"),
+                                QStringLiteral("emotes="))));
+    }
+}
+
+TEST(IrcMessageHandler, FilterHighlightOnRepeatCount)
+{
+    MockApplication app(QString::fromUtf8(SETTINGS_DEFAULT));
+    app.settings.repeatMsgEnabled = true;
+    app.settings.repeatMsgIgnoreMods = false;
+    app.settings.repeatMsgMinLength = 0;
+    app.settings.repeatMsgRepetitions = 2;
+
+    // Filter highlights can refer to the moderator repeat count
+    highlights::FilterHighlight rule{highlights::generateID()};
+    rule.setFilterText("message.repeat_count >= 2");
+    rule.outcome.alert = false;
+    rule.outcome.showInMentions = false;
+    const QColor highlightColor(255, 0, 0, 128);
+    rule.outcome.setBackgroundColor(highlightColor);
+    app.settings.sharedHighlights.append(rule);
+
+    // sharedHighlights notifies the controller with a delay so it can batch
+    // changes. Wait for the highlight checks to be rebuilt.
+    QTest::qWait(200);
+
+    auto channel = std::make_shared<TwitchChannel>("clankerino-filter-repeat");
+    VectorMessageSink sink(channel->sinkTraits());
+
+    const auto now = QDateTime::currentDateTime().toMSecsSinceEpoch();
+    const auto makeLine = [&](qint64 ts, const QString &id) {
+        return QStringLiteral(
+                   "@tmi-sent-ts=%1;id=%2;room-id=1;user-id=2;"
+                   "display-name=RepeatUser;badges=;flags=;user-type=;emotes= "
+                   ":repeatuser!repeatuser@repeatuser.tmi.twitch.tv "
+                   "PRIVMSG #clankerino-filter-repeat :hello there")
+            .arg(ts)
+            .arg(id)
+            .toUtf8();
+    };
+
+    for (const auto &[ts, id] :
+         {std::pair{now, QStringLiteral("filter-1")},
+          std::pair{now + 1000, QStringLiteral("filter-2")}})
+    {
+        auto *ircMessage =
+            Communi::IrcMessage::fromData(makeLine(ts, id), nullptr);
+        ASSERT_NE(ircMessage, nullptr);
+        IrcMessageHandler::parseMessageInto(ircMessage, sink, channel.get());
+        delete ircMessage;
+    }
+
+    ASSERT_EQ(sink.messages().size(), 2);
+    const auto &first = sink.messages()[0];
+    const auto &second = sink.messages()[1];
+
+    // The first message has no repeat count, so the filter does not match
+    EXPECT_FALSE(first->flags.has(MessageFlag::Highlighted));
+    EXPECT_EQ(first->moderatorRepeatCount, 0);
+
+    // The second message is the second repeat, so the filter highlight fires
+    // with the configured red background color
+    EXPECT_TRUE(second->flags.has(MessageFlag::Highlighted));
+    EXPECT_EQ(second->moderatorRepeatCount, 2);
+    ASSERT_NE(second->highlightColor, nullptr);
+    EXPECT_EQ(*second->highlightColor, highlightColor);
 }
 
 TEST(IrcMessageHandler, RecentMessagesDoNotUpdateCurrentUserState)

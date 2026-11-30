@@ -37,13 +37,16 @@
 #include "util/Helpers.hpp"
 #include "util/IncognitoBrowser.hpp"
 #include "util/QMagicEnum.hpp"
+#include "util/TimeoutPicker.hpp"
 #include "util/Twitch.hpp"
 #include "widgets/buttons/LabelButton.hpp"
 #include "widgets/dialogs/ReplyThreadPopup.hpp"
 #include "widgets/dialogs/SettingsDialog.hpp"
 #include "widgets/dialogs/UserInfoPopup.hpp"
+#include "widgets/helper/AutoScroll.hpp"
 #include "widgets/helper/ScrollbarHighlight.hpp"
 #include "widgets/helper/SearchPopup.hpp"
+#include "widgets/helper/TimeoutPickerPopup.hpp"
 #include "widgets/Notebook.hpp"
 #include "widgets/Scrollbar.hpp"
 #include "widgets/splits/Split.hpp"
@@ -55,17 +58,22 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QColor>
+#include <QCursor>
 #include <QDate>
 #include <QDebug>
 #include <QDesktopServices>
 #include <QEasingCurve>
 #include <QGestureEvent>
 #include <QGraphicsBlurEffect>
+#include <QInputDialog>
 #include <QJsonDocument>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPointer>
 #include <QScreen>
 #include <QStringBuilder>
+#include <QTimer>
 #include <QUrl>
 #include <QVariantAnimation>
 
@@ -327,6 +335,28 @@ ChannelView::ChannelView(InternalCtor /*tag*/, QWidget *parent, Split *split,
     this->cursors_.down = QCursor(getResources().scrolling.downScroll);
 
     this->pauseTimer_.setSingleShot(true);
+
+    // Scroll to the bottom after inactivity (ported from Chatty)
+    this->autoScrollTimer_.setSingleShot(true);
+    QObject::connect(&this->autoScrollTimer_, &QTimer::timeout, this, [this] {
+        if (!this->autoScrollAllowed())
+        {
+            return;
+        }
+
+        const int seconds =
+            getSettings()->autoScrollInactivitySeconds.getValue();
+        if (seconds <= 0 || !this->scrollBar_->isVisible() ||
+            this->scrollBar_->isAtBottom() || this->paused())
+        {
+            return;
+        }
+        this->autoScrollAdjusting_ = true;
+        this->scrollBar_->scrollToBottom(
+            getSettings()->enableSmoothScrollingNewMessages.getValue());
+        this->autoScrollAdjusting_ = false;
+    });
+
     QObject::connect(&this->pauseTimer_, &QTimer::timeout, this, [this] {
         // remove elements that are finite
         std::erase_if(this->pauses_, [](const auto &p) {
@@ -398,16 +428,72 @@ void ChannelView::initializeScrollbar()
     // We can safely ignore the scroll bar's signal connection since the scroll bar will
     // always be destroyed before the ChannelView
     std::ignore = this->scrollBar_->getCurrentValueChanged().connect([this] {
-        if (this->isVisible())
-        {
-            this->performLayout(true);
-            this->queueUpdate();
-        }
-        else
-        {
-            this->layoutQueued_ = true;
-        }
+        this->handleScrollValueChanged();
     });
+}
+
+void ChannelView::handleScrollValueChanged()
+{
+    const qreal maximum = this->scrollBar_->getMaximum();
+    const qreal page = this->scrollBar_->getPageSize();
+    const bool boundsChanged =
+        this->scrollWatchReady_ &&
+        (std::abs(maximum - this->watchedScrollMaximum_) > 0.0001 ||
+         std::abs(page - this->watchedScrollPage_) > 0.0001);
+    const bool firstValue = !this->scrollWatchReady_;
+    this->watchedScrollMaximum_ = maximum;
+    this->watchedScrollPage_ = page;
+    this->scrollWatchReady_ = true;
+
+    const bool manual =
+        firstValue ||
+        scrollMovementIsManual(boundsChanged, this->autoScrollAdjusting_);
+    if (manual && !this->scrollBar_->isAtBottom())
+    {
+        this->lastManualScroll_ = SteadyClock::now();
+    }
+
+    if (this->isVisible())
+    {
+        this->performLayout(true);
+        this->queueUpdate();
+    }
+    else
+    {
+        this->layoutQueued_ = true;
+    }
+    this->armAutoScroll();
+}
+
+void ChannelView::armAutoScroll()
+{
+    if (!this->autoScrollAllowed())
+    {
+        this->autoScrollTimer_.stop();
+        return;
+    }
+
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             SteadyClock::now() - this->lastManualScroll_)
+                             .count();
+    const int delay = autoScrollDelayMs(
+        getSettings()->autoScrollInactivitySeconds.getValue(),
+        !this->scrollBar_->isVisible() || this->scrollBar_->isAtBottom(),
+        this->paused(), elapsed);
+    if (delay < 0)
+    {
+        this->autoScrollTimer_.stop();
+        return;
+    }
+    this->autoScrollTimer_.start(delay);
+}
+
+bool ChannelView::autoScrollAllowed() const
+{
+    // Split views are the main chat views. Usercards, reply threads, the
+    // Ctrl+F search popup, and helper views (e.g. emote previews) must never
+    // be auto-scrolled.
+    return this->context_ == Context::None && this->split_ != nullptr;
 }
 
 void ChannelView::initializeSignals()
@@ -457,6 +543,12 @@ void ChannelView::initializeSignals()
                                        [this] {
                                            this->queueLayout();
                                        });
+
+    getSettings()->autoScrollInactivitySeconds.connect(
+        [this](int, auto) {
+            this->armAutoScroll();
+        },
+        this->signalHolder_);
 }
 
 Scrollbar *ChannelView::scrollbar()
@@ -604,6 +696,7 @@ void ChannelView::unpaused()
     this->doubleClickSelection_.shiftMessageIndex(this->pauseSelectionOffset_);
 
     this->pauseSelectionOffset_ = 0;
+    this->armAutoScroll();
 }
 
 void ChannelView::themeChangedEvent()
@@ -712,15 +805,25 @@ void ChannelView::performLayout(bool causedByScrollbar, bool disableAnimation)
 void ChannelView::layoutVisibleMessages(
     const std::vector<MessageLayoutPtr> &messages)
 {
-    const auto start = size_t(this->scrollBar_->getRelativeCurrentValue());
+    const auto scrollPosition = this->scrollBar_->getRelativeCurrentValue();
+    size_t start = static_cast<size_t>(scrollPosition);
+    if (!messages.empty() && start >= messages.size())
+    {
+        // Transiently out of sync with the message buffer; lay out the last
+        // message instead of nothing so the view is not blank until the next
+        // layout.
+        start = messages.size() - 1;
+    }
     const auto layoutWidth = this->getLayoutWidth();
     const auto flags = this->getFlags();
     auto redrawRequired = false;
 
     if (messages.size() > start)
     {
-        auto y = -(messages[start]->getHeight() *
-                   (fmod(this->scrollBar_->getRelativeCurrentValue(), 1)));
+        const qreal partialOffset = start == static_cast<size_t>(scrollPosition)
+                                        ? std::fmod(scrollPosition, 1.0)
+                                        : 0.0;
+        auto y = -(messages[start]->getHeight() * partialOffset);
 
         for (auto i = start; i < messages.size() && y <= this->height(); i++)
         {
@@ -795,8 +898,12 @@ void ChannelView::updateScrollbar(const std::vector<MessageLayoutPtr> &messages,
     /// Update scrollbar values
     this->scrollBar_->setVisible(showScrollbar);
 
-    if (!showScrollbar && !causedByScrollbar)
+    if (!showScrollbar)
     {
+        // Everything fits: there is no bottom to scroll to. Reset the value
+        // explicitly (even when the change was caused by the scrollbar) so a
+        // stale "at maximum" value from before the page size was known cannot
+        // leave only the last message visible.
         this->scrollBar_->scrollToTop();
     }
     this->showScrollBar_ = showScrollbar;
@@ -1100,10 +1207,11 @@ void ChannelView::setChannel(const ChannelPtr &underlyingChannel)
     this->queueLayout();
     if (!this->isVisible() && !this->scrollBar_->isVisible())
     {
-        // If we're not visible and the scrollbar is not (yet) visible,
-        // we need to make sure that it's at the bottom when this view is laid
-        // out later.
-        this->scrollBar_->scrollToBottom();
+        // The page size is not known until the first layout, so "bottom"
+        // would be the message count here (one past the last message). Start
+        // at the top and let updateScrollbar() move to the real bottom once
+        // the page size is known.
+        this->scrollBar_->scrollToTop();
     }
     this->queueUpdate();
 
@@ -1254,6 +1362,7 @@ void ChannelView::messageAppended(MessagePtr &message,
     }
 
     this->queueLayout();
+    this->armAutoScroll();
 }
 
 void ChannelView::messageAddedAtStart(std::vector<MessagePtr> &messages)
@@ -1614,12 +1723,26 @@ void ChannelView::drawMessages(QPainter &painter, const QRect &area)
 {
     auto &messagesSnapshot = this->getMessagesSnapshot();
 
-    const auto start = size_t(this->scrollBar_->getRelativeCurrentValue());
+    const auto scrollPosition = this->scrollBar_->getRelativeCurrentValue();
+    size_t start = static_cast<size_t>(scrollPosition);
+    if (!messagesSnapshot.empty() && start >= messagesSnapshot.size())
+    {
+        // The scrollbar can be transiently out of sync with the message
+        // buffer (e.g. while a scroll animation is running after messages were
+        // added or removed). Drawing the last message is better than leaving
+        // the view blank until the next layout.
+        start = messagesSnapshot.size() - 1;
+    }
 
     if (start >= messagesSnapshot.size())
     {
         return;
     }
+
+    // A clamped start position is drawn without a partial-message offset.
+    const qreal partialOffset = start == static_cast<size_t>(scrollPosition)
+                                    ? std::fmod(scrollPosition, 1.0)
+                                    : 0.0;
 
     MessageLayout *end = nullptr;
 
@@ -1636,8 +1759,7 @@ void ChannelView::drawMessages(QPainter &painter, const QRect &area)
                       getApp()->getTwitch()->getMentionsChannel(),
 
         .y = -static_cast<int>(
-            std::round(messagesSnapshot[start]->getHeight() *
-                       (fmod(this->scrollBar_->getRelativeCurrentValue(), 1)))),
+            std::round(messagesSnapshot[start]->getHeight() * partialOffset)),
         .messageIndex = start,
         .isLastReadMessage = false,
 
@@ -2506,6 +2628,25 @@ void ChannelView::handleMouseClick(QMouseEvent *event,
 
                 if (link.type == Link::UserInfo)
                 {
+                    // (ported from BetterTTV) The custom timeout picker
+                    // replaces the regular right-click behavior while the
+                    // user moderates this channel.
+                    // NOTE: this->channel_ is a proxy channel, so mod rights
+                    // and command sending must use the underlying channel
+                    auto sourceChannel = this->effectiveSourceChannel();
+                    auto *twitchSource =
+                        dynamic_cast<TwitchChannel *>(sourceChannel.get());
+                    const bool isModerator =
+                        twitchSource != nullptr && twitchSource->hasModRights();
+                    if (getSettings()->moderationTimeoutPicker && isModerator &&
+                        !link.value.startsWith("id:"))
+                    {
+                        this->openModerationTimeoutPicker(
+                            sourceChannel, link.value,
+                            layout->getMessage()->id);
+                        break;
+                    }
+
                     // This is terrible because it FPs on messages where the
                     // user mentions themselves
                     bool canReply =
@@ -2614,6 +2755,83 @@ void ChannelView::handleMouseClick(QMouseEvent *event,
         break;
         default:;
     }
+}
+
+void ChannelView::openModerationTimeoutPicker(const ChannelPtr &channel,
+                                              const QString &userLogin,
+                                              const QString &messageId)
+{
+    auto *popup = new TimeoutPickerPopup(this->scale(), !messageId.isEmpty(),
+                                         this->window());
+
+    QObject::connect(
+        popup, &TimeoutPickerPopup::actionSelected, this,
+        [channel, userLogin, messageId](TimeoutPickerAction action, int seconds,
+                                        bool shiftHeld) {
+            QString command;
+            switch (action)
+            {
+                case TimeoutPickerAction::Ban:
+                    command = "/ban " + userLogin;
+                    break;
+                case TimeoutPickerAction::Timeout:
+                    command = "/timeout " + userLogin + " " +
+                              QString::number(seconds);
+                    break;
+                case TimeoutPickerAction::Purge:
+                    command = "/timeout " + userLogin + " 1";
+                    break;
+                case TimeoutPickerAction::Delete:
+                    if (messageId.isEmpty())
+                    {
+                        return;
+                    }
+                    command = "/delete " + messageId;
+                    break;
+                case TimeoutPickerAction::Cancel:
+                    return;
+            }
+
+            if (shiftHeld && action != TimeoutPickerAction::Delete)
+            {
+                // BTTV asks for a reason on shift-click
+                bool accepted = false;
+                const auto reason = QInputDialog::getText(
+                    nullptr, QStringLiteral("Clankerino"),
+                    QStringLiteral("Enter %1 reason: (leave blank to use an "
+                                   "automatic reason, if enabled)")
+                        .arg(action == TimeoutPickerAction::Ban
+                                 ? QStringLiteral("ban")
+                                 : QStringLiteral("timeout")),
+                    QLineEdit::Normal, {}, &accepted);
+                if (!accepted)
+                {
+                    return;
+                }
+                if (!reason.isEmpty())
+                {
+                    command += " " + reason;
+                }
+            }
+
+            const auto result =
+                getApp()->getCommands()->execCommand(command, channel, false);
+            if (!result.isEmpty())
+            {
+                channel->sendMessage(result);
+            }
+        });
+
+    // Show the popup after the current input event has been fully
+    // processed: a Qt::Popup grabs the mouse, and showing it from within
+    // the release handler can interfere with the in-flight event
+    QPointer<TimeoutPickerPopup> guard = popup;
+    QTimer::singleShot(0, popup, [guard] {
+        if (guard != nullptr)
+        {
+            guard->openAt(QCursor::pos());
+        }
+    });
 }
 
 void ChannelView::addContextMenuItems(

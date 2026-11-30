@@ -6,11 +6,13 @@
 
 #include <QColor>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocale>
 #include <QString>
 
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -232,6 +234,17 @@ void writeProviderEmotesCache(const QString &id, const QString &provider,
 bool readProviderEmotesCache(
     const QString &id, const QString &provider,
     const std::function<void(QJsonDocument)> &callback);
+
+/// Seconds since the provider cache file was written. Empty if it does not
+/// exist. A negative value means the file timestamp is in the future.
+[[nodiscard]] std::optional<qint64> providerEmotesCacheAgeSeconds(
+    const QString &id, const QString &provider);
+
+/// Reads the provider cache, lets `mutator` change the JSON object, and writes
+/// it back when `mutator` returns true. No-op if the file is missing or not an
+/// object. The update runs off the GUI thread.
+void updateProviderEmotesCache(const QString &id, const QString &provider,
+                               std::function<bool(QJsonObject &)> mutator);
 
 /// Splits `haystack` by `needle`. If `needle` doesn't occur in `haystack`,
 /// `{haystack, {}}` is returned.

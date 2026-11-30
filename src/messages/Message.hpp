@@ -103,6 +103,9 @@ struct Message {
     };
     ReplyStatus isReplyable() const;
     uint32_t count = 1;
+    /// Moderator repeat count, including this message. 0 means not a repeat.
+    /// This does not hide the message. Viewer R9K uses MessageFlag::Similar.
+    int moderatorRepeatCount = 0;
 
     /// Can this message be modified?
     ///

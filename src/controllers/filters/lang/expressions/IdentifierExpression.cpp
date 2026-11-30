@@ -345,6 +345,15 @@ const AccessorMap &accessorMap()
                 },
             },
         },
+        {
+            u"message.repeat_count"_s,
+            {
+                Type::Int,
+                [](RunContext ctx) {
+                    return ctx.message.moderatorRepeatCount;
+                },
+            },
+        },
 
         // reward.*
         {
