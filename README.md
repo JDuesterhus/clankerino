@@ -21,9 +21,8 @@ Each push to `master` updates the
 - [Ubuntu 22.04](https://github.com/JDuesterhus/clankerino/releases/download/nightly-build/Chatterino-ubuntu-22.04-x86_64.deb)
 - [Ubuntu 24.04](https://github.com/JDuesterhus/clankerino/releases/download/nightly-build/Chatterino-ubuntu-24.04-x86_64.deb)
 - [Ubuntu 26.04](https://github.com/JDuesterhus/clankerino/releases/download/nightly-build/Chatterino-ubuntu-26.04-x86_64.deb)
-- [macOS](https://github.com/JDuesterhus/clankerino/releases/download/nightly-build/chatterino-macos-Qt-6.11.1.dmg)
 
-FreeBSD has no prebuilt package. `scripts/build.sh` builds it.
+macOS and FreeBSD have no prebuilt package. `scripts/build.sh` builds them.
 
 ## Added features
 

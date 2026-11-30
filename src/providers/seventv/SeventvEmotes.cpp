@@ -253,9 +253,8 @@ void SeventvEmotes::loadGlobalEmotes()
 
     getApp()->getSeventvAPI()->getEmoteSet(
         u"global"_s,
-        [this](const auto &json) {
-            writeProviderEmotesCache("global", "seventv",
-                                     QJsonDocument(json).toJson());
+        [this](const auto &json, const auto &raw) {
+            writeProviderEmotesCache("global", "seventv", raw);
             QJsonArray parsedEmotes = json["emotes"].toArray();
 
             auto emoteMap = parseEmotes(parsedEmotes, true);
@@ -292,15 +291,15 @@ void SeventvEmotes::loadChannelEmotes(
         const int timeoutMs = *attempt == 0 ? 30000 : 60000;
         getApp()->getSeventvAPI()->getUserByTwitchID(
             channelId,
-            [callback, channel, channelId, manualRefresh](const auto &json) {
-                const auto parsedEmotes =
-                    json["emote_set"].toObject()["emotes"].toArray();
+            [callback, channel, channelId, manualRefresh](const auto &json,
+                                                          const auto &raw) {
+                const auto emoteSet = json["emote_set"].toObject();
+                const auto parsedEmotes = emoteSet["emotes"].toArray();
                 // An automatic empty response must not replace a good cache.
                 // A manual reload is allowed to store "this channel has none".
                 if (!parsedEmotes.isEmpty() || manualRefresh)
                 {
-                    writeProviderEmotesCache(channelId, "seventv",
-                                             QJsonDocument(json).toJson());
+                    writeProviderEmotesCache(channelId, "seventv", raw);
                 }
 
                 auto emoteMap = parseEmotes(parsedEmotes, false);
@@ -312,13 +311,21 @@ void SeventvEmotes::loadChannelEmotes(
 
                 if (hasEmotes)
                 {
-                    const auto parsed = parseSeventvUserCache(json);
-                    if (parsed)
+                    auto user = json["user"].toObject();
+
+                    size_t connectionIdx = 0;
+                    for (const auto &conn : user["connections"].toArray())
                     {
-                        callback(std::move(emoteMap),
-                                 {parsed->userID, parsed->emoteSetID,
-                                  parsed->twitchConnectionIndex});
+                        if (conn.toObject()["platform"].toString() == "TWITCH")
+                        {
+                            break;
+                        }
+                        connectionIdx++;
                     }
+
+                    callback(std::move(emoteMap),
+                             {user["id"].toString(), emoteSet["id"].toString(),
+                              connectionIdx});
                 }
 
                 auto shared = channel.lock();
@@ -476,7 +483,8 @@ void SeventvEmotes::getEmoteSet(
     *tryLoad = [emoteSetId, successCallback, errorCallback, attempt, tryLoad] {
         getApp()->getSeventvAPI()->getEmoteSet(
             emoteSetId,
-            [successCallback, emoteSetId](const auto &json) {
+            [successCallback, emoteSetId](const auto &json,
+                                          const auto & /*raw*/) {
                 assert(!isAppAboutToQuit());
 
                 auto parsedEmotes = json["emotes"].toArray();
