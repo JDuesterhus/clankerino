@@ -149,7 +149,7 @@ jobs:
       matrix:
         include:
           # macOS
-          - os: macos-26
+          - os: macos-15
             qt-version: 6.11.1
             force-lto: false
             skip-artifact: false
@@ -162,6 +162,9 @@ jobs:
             skip-crashpad: false
 
       fail-fast: false
+    # GitHub often cannot assign a macOS runner. That must not fail the
+    # Windows build or skip the nightly release.
+    continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     env:
       C2_ENABLE_LTO: ${{ matrix.force-lto }}
       C2_ENABLE_CRASHPAD: ${{ matrix.skip-crashpad == false }}
@@ -369,7 +372,7 @@ jobs:
   create-release:
     needs: [build-ubuntu-docker, build]
     runs-on: ubuntu-latest
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
